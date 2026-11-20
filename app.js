@@ -2770,26 +2770,25 @@ chatMessageInput.addEventListener('keydown', (event) => {
     chatMessageForm.requestSubmit();
   }
 });
-chatMessagesList.addEventListener('wheel', (event) => {
-  if (!state.activeChatFriendId || event.deltaY === 0) return;
-
-  event.preventDefault();
-  const deltaY = event.deltaMode === WheelEvent.DOM_DELTA_LINE
-    ? event.deltaY * 16
-    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-      ? event.deltaY * chatMessagesList.clientHeight
-      : event.deltaY;
-  chatMessagesList.scrollTop += deltaY;
-}, { passive: false });
-loadOlderMessagesBtn.addEventListener('click', async () => {
-  if (!state.activeChatFriendId || !state.chatHasMoreMessages) return;
+let isLoadingOlderMessages = false;
+async function loadOlderChatMessages() {
+  if (!state.activeChatFriendId || !state.chatHasMoreMessages || isLoadingOlderMessages) return;
+  isLoadingOlderMessages = true;
   loadOlderMessagesBtn.disabled = true;
   try {
     await loadChatMessages(state.activeChatFriendId, false);
   } finally {
+    isLoadingOlderMessages = false;
     loadOlderMessagesBtn.disabled = false;
   }
-});
+}
+
+loadOlderMessagesBtn.addEventListener('click', loadOlderChatMessages);
+chatMessagesList.addEventListener('scroll', () => {
+  if (chatMessagesList.scrollTop <= 40 && state.chatHasMoreMessages && !isLoadingOlderMessages) {
+    loadOlderChatMessages();
+  }
+}, { passive: true });
 chatBackBtn.addEventListener('click', closeChatConversation);
 
 function openFriendsFromChats() {
@@ -3018,13 +3017,23 @@ function handleRealtimeChatMessage(payload) {
 
   if (state.activeChatFriendId !== friendId) return;
   if (!state.chatMessages.some((existing) => existing.id === message.id)) {
+    const distanceFromBottom =
+      chatMessagesList.scrollHeight - chatMessagesList.scrollTop - chatMessagesList.clientHeight;
+    const wasNearBottom = distanceFromBottom <= 80;
+    const previousScrollTop = chatMessagesList.scrollTop;
+    const sentByCurrentUser = message.sender_id === state.userId;
+
     state.chatMessages.push(message);
     state.chatMessages.sort((messageA, messageB) =>
       Date.parse(messageA.created_at) - Date.parse(messageB.created_at)
     );
     state.chatMessagesOffset += 1;
     renderChatMessages();
-    chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
+    if (sentByCurrentUser || wasNearBottom) {
+      chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
+    } else {
+      chatMessagesList.scrollTop = previousScrollTop;
+    }
   }
 }
 

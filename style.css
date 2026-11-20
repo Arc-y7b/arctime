@@ -500,34 +500,10 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow-y: scroll;
+  overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
-  scrollbar-gutter: stable;
-  scrollbar-color: #cbd5e1 #334155;
-  scrollbar-width: auto;
-}
-
-.chat-friends-list::-webkit-scrollbar {
-  width: 14px;
-}
-
-.chat-friends-list::-webkit-scrollbar-track {
-  border-radius: 999px;
-  background: #334155;
-}
-
-.chat-friends-list::-webkit-scrollbar-thumb {
-  border: 2px solid #334155;
-  border-radius: 999px;
-  background: #cbd5e1;
-  background-clip: padding-box;
-}
-
-.chat-friends-list::-webkit-scrollbar-thumb:hover {
-  background: #f8fafc;
-  background-clip: padding-box;
 }
 
 .chat-friend-button {
@@ -611,6 +587,7 @@ body {
 }
 
 .chat-thread-header {
+  flex: 0 0 auto;
   min-height: 72px;
   padding: 12px 20px;
   display: flex;
@@ -658,6 +635,7 @@ body {
 }
 
 .chat-load-older-btn {
+  flex: 0 0 auto;
   align-self: center;
   margin: 12px 0 0;
   padding: 7px 12px;
@@ -679,42 +657,12 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  direction: rtl;
-  text-align: left;
   gap: 10px;
-  overflow-y: scroll;
+  overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   padding: 20px;
-  scrollbar-gutter: stable;
-  scrollbar-color: #fff #334155;
-  scrollbar-width: auto;
-}
-
-.chat-messages > * {
-  direction: ltr;
-}
-
-.chat-messages::-webkit-scrollbar {
-  width: 14px;
-}
-
-.chat-messages::-webkit-scrollbar-track {
-  border-radius: 999px;
-  background: #334155;
-}
-
-.chat-messages::-webkit-scrollbar-thumb {
-  border: 2px solid #334155;
-  border-radius: 999px;
-  background: #fff;
-  background-clip: padding-box;
-}
-
-.chat-messages::-webkit-scrollbar-thumb:hover {
-  background: #fff;
-  background-clip: padding-box;
 }
 
 .chat-message-row {
@@ -825,11 +773,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px;
+  padding: 0;
 }
 
 .chat-empty-state {
-  max-width: 360px;
+  max-width: 424px;
+  padding: 32px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -865,6 +814,7 @@ body {
 
 /* Top Navbar */
 .navbar {
+  flex-shrink: 0;
   height: 70px;
   padding: 0 32px;
   border-bottom: 1px solid var(--border-color);
@@ -1991,7 +1941,7 @@ body {
     flex-basis: 220px;
   }
 
-  .app-container.chat-mode .chat-conversation-view {
+  .app-container.chat-mode .chat-empty-state {
     padding: 16px;
   }
 }
