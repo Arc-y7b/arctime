@@ -21,13 +21,13 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 async function arctimeSignUp(email, password, displayName, username) {
   const redirectUrl = window.location.origin + window.location.pathname;
   const { data, error } = await sb.auth.signUp({
-    email,
+    email: email.trim(),
     password,
     options: {
       emailRedirectTo: redirectUrl,
       data: {
-        display_name: displayName,
-        username: username
+        display_name: displayName.trim(),
+        username: username.trim().toLowerCase().replace(/^@+/, '')
       }
     }
   });
@@ -37,7 +37,10 @@ async function arctimeSignUp(email, password, displayName, username) {
 }
 
 async function arctimeSignIn(email, password) {
-  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: email.trim(),
+    password
+  });
   if (error) return { error };
   return { data };
 }
@@ -66,7 +69,7 @@ async function arctimeGetProfile(userId) {
     .from('profiles')
     .select('*')
     .eq('id', userId)
-    .single();
+    .maybeSingle();
   return { data, error };
 }
 

@@ -1963,69 +1963,101 @@ function switchAuthTab(mode) {
 // Login form
 document.getElementById('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const email = document.getElementById('loginEmail').value;
+  const email = document.getElementById('loginEmail').value.trim();
   const password = document.getElementById('loginPassword').value;
   const errorEl = document.getElementById('loginError');
+  const loginBtn = document.getElementById('loginBtn');
   errorEl.style.display = 'none';
-  
-  document.getElementById('loginBtn').textContent = 'Signing in...';
-  const { error } = await arctimeSignIn(email, password);
-  document.getElementById('loginBtn').textContent = 'Sign In';
-  
-  if (error) {
-    errorEl.textContent = error.message;
-    errorEl.style.display = 'block';
-    return;
+
+  loginBtn.disabled = true;
+  loginBtn.textContent = 'Signing in...';
+  try {
+    const { error } = await arctimeSignIn(email, password);
+    if (error) {
+      errorEl.textContent = error.message;
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    // Successfully authenticated, load app data and transition UI
+    await loadAppData();
+  } finally {
+    loginBtn.disabled = false;
+    loginBtn.textContent = 'Sign In';
   }
-  
-  // Successfully authenticated, load app data and transition UI
-  await loadAppData();
 });
 
 // Signup form
 document.getElementById('signupForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const email = document.getElementById('signupEmail').value;
+  const email = document.getElementById('signupEmail').value.trim();
   const password = document.getElementById('signupPassword').value;
   const displayName = document.getElementById('signupDisplayName').value.trim();
-  const username = document.getElementById('signupUsername').value.trim().toLowerCase().replace(/^@/, '');
+  const username = document.getElementById('signupUsername').value.trim().toLowerCase().replace(/^@+/, '');
   const errorEl = document.getElementById('signupError');
+  const signupBtn = document.getElementById('signupBtn');
   errorEl.style.display = 'none';
-  
+
+  if (!displayName) {
+    errorEl.textContent = 'Display name is required';
+    errorEl.style.display = 'block';
+    return;
+  }
+
   if (!username) {
     errorEl.textContent = 'Username is required';
     errorEl.style.display = 'block';
     return;
   }
-  
-  document.getElementById('signupBtn').textContent = 'Creating account...';
-  const { data, error } = await arctimeSignUp(email, password, displayName, username);
-  
-  if (error) {
-    document.getElementById('signupBtn').textContent = 'Create Account';
-    errorEl.textContent = error.message;
-    errorEl.style.display = 'block';
-    return;
-  }
-  
-  // Try to automatically log in the user if a session was returned immediately (e.g. email confirmation is disabled)
-  if (data && data.session) {
-    document.getElementById('signupBtn').textContent = 'Create Account';
-    showToast('Account created! Logging you in...', 'success');
-    await loadAppData();
-  } else {
-    // If no session was returned, try signing in immediately with the password
+
+  signupBtn.disabled = true;
+  signupBtn.textContent = 'Creating account...';
+
+  try {
+    // Check username availability first so taken usernames show a clear message
+    const { data: existingProfile } = await arctimeGetProfileByUsername(username);
+    if (existingProfile) {
+      errorEl.textContent = 'That username is already taken. Please choose another.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    const { data, error } = await arctimeSignUp(email, password, displayName, username);
+
+    if (error) {
+      errorEl.textContent = error.message;
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    // Supabase returns an empty identities array when the email is already registered
+    if (!data?.session && data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      errorEl.textContent = 'An account with this email already exists. Please sign in instead.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    // Enter the app immediately when a session is returned on signup
+    if (data && data.session) {
+      showToast('Account created! Logging you in...', 'success');
+      await loadAppData();
+      return;
+    }
+
+    // If no session was returned directly (e.g. email confirmation toggle is still enabled
+    // while the DB trigger auto-confirms email_confirmed_at), sign in right away
     const { data: signInData, error: signInError } = await arctimeSignIn(email, password);
-    document.getElementById('signupBtn').textContent = 'Create Account';
-    
     if (!signInError && signInData && signInData.session) {
       showToast('Account created! Logging you in...', 'success');
       await loadAppData();
-    } else {
-      // Fallback: If both fail to provide a session, email confirmation is likely enabled
-      showToast('Account created! Check your email for confirmation.', 'success');
-      switchAuthTab('login');
+      return;
     }
+
+    errorEl.textContent = signInError?.message || 'Account created, but automatic sign-in is blocked by email confirmation settings.';
+    errorEl.style.display = 'block';
+  } finally {
+    signupBtn.disabled = false;
+    signupBtn.textContent = 'Create Account';
   }
 });
 
