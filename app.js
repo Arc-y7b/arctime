@@ -1,5 +1,6 @@
 import { ViewportBoundary, MobileCalendarState, SwipeGestureDetector, isPastDay, MobilePresenter } from './mobile.js?v=3.2';
 import { readCalendarState, createCalendarUrl } from './calendar-url.js';
+import { appendChatMessageContent } from './chat-links.js';
 
 /**
  * ARCTIME CLIENT ENGINE
@@ -3024,7 +3025,7 @@ function renderChatMessages() {
 
     const bubble = document.createElement('div');
     bubble.className = 'chat-message-bubble';
-    bubble.textContent = message.content;
+    appendChatMessageContent(bubble, message.content);
     const time = document.createElement('time');
     time.className = 'chat-message-time';
     time.dateTime = message.created_at;

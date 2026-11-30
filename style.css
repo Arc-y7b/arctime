@@ -698,6 +698,33 @@ body {
   background: rgba(59, 130, 246, 0.2);
 }
 
+.chat-message-link {
+  color: #7dd3fc;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(125, 211, 252, 0.55);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.chat-message-link:hover,
+.chat-message-link:focus-visible {
+  color: #bae6fd;
+  text-decoration-color: currentColor;
+}
+
+.chat-message-row.sent .chat-message-bubble .chat-message-link {
+  color: #bfdbfe;
+  text-decoration-color: rgba(191, 219, 254, 0.65);
+}
+
+.chat-message-row.sent .chat-message-bubble .chat-message-link:hover,
+.chat-message-row.sent .chat-message-bubble .chat-message-link:focus-visible {
+  color: #eff6ff;
+  text-decoration-color: currentColor;
+}
+
 .chat-message-time {
   display: block;
   margin-top: 3px;
