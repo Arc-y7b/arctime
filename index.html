@@ -4,6 +4,19 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ArcTime — Sync calendars, make memories together</title>
+  <meta name="theme-color" content="#090a10">
+  <meta name="application-name" content="ArcTime">
+  <meta name="apple-mobile-web-app-title" content="ArcTime">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="msapplication-TileColor" content="#090a10">
+  <meta name="msapplication-TileImage" content="icons/icon-192.png">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48x48.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <!-- Google Fonts: Inter & Outfit -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,7 +25,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Supabase JS SDK -->
   <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=3.12">
+  <link rel="stylesheet" href="style.css?v=3.13">
 </head>
 <body class="dark-mode">
   <div class="wallpaper-background-layer" id="wallpaperBgLayer"></div>
@@ -22,7 +35,7 @@
     <div class="auth-card" id="authCard">
       <div class="auth-header">
         <div class="auth-logo">
-          <i data-lucide="calendar-range"></i>
+          <img src="icons/logo.png" alt="ArcTime logo" class="brand-logo-img">
         </div>
         <h1 class="auth-title">arctime</h1>
         <p class="auth-subtitle">Sync calendars, make memories together</p>
@@ -85,7 +98,7 @@
     <aside class="sidebar">
       <div class="logo-area">
         <div class="logo-icon">
-          <i data-lucide="calendar-range"></i>
+          <img src="icons/logo.png" alt="ArcTime logo" class="brand-logo-img">
         </div>
         <span class="logo-text">arctime</span>
       </div>

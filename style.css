@@ -108,15 +108,23 @@ body {
 }
 
 .logo-icon {
-  background: linear-gradient(135deg, var(--accent-primary), #8b5cf6);
-  color: #fff;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  background: transparent;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px rgba(139, 92, 246, 0.32);
+}
+
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .logo-text {
@@ -2077,21 +2085,23 @@ body {
 }
 
 .auth-logo {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, var(--accent-primary), #8b5cf6);
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0 auto 16px;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+  overflow: hidden;
+  box-shadow: 0 6px 20px rgba(139, 92, 246, 0.35);
 }
 
-.auth-logo i {
-  width: 24px;
-  height: 24px;
-  color: #fff;
+.auth-logo .brand-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .auth-title {
