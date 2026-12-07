@@ -114,7 +114,7 @@ async function arctimeGetProfileByUsername(username) {
 // ============================================================
 
 async function arctimeGetEvents(startDay, endDay) {
-  let query = sb.from('events').select('*');
+  let query = sb.from('events').select('*, event_attendees(user_id)');
   if (startDay !== undefined) query = query.gte('day_index', startDay);
   if (endDay !== undefined) query = query.lte('day_index', endDay);
   const { data, error } = await query.order('day_index').order('start_time');
@@ -136,8 +136,19 @@ async function arctimeUpdateEvent(eventId, updates) {
     .update(updates)
     .eq('id', eventId)
     .select()
-    .single();
-  return { data, error };
+    .maybeSingle();
+  if (error) return { data: null, error };
+  if (!data) {
+    return {
+      data: null,
+      error: new Error(
+        "Event row could not be updated in Supabase. " +
+        "This usually means the event does not exist, or the 'events_update_own' policy is blocking edits to a shared event. " +
+        "Please run the updated SQL policies from migration.sql in your Supabase SQL Editor."
+      )
+    };
+  }
+  return { data, error: null };
 }
 
 async function arctimeDeleteEvent(eventId) {
@@ -151,8 +162,8 @@ async function arctimeDeleteEvent(eventId) {
     return {
       error: new Error(
         "Event row could not be deleted from Supabase. " +
-        "This usually means the event does not exist, or the 'events_delete_own' policy is missing or blocking the delete. " +
-        "Please run the SQL policies from migration.sql in your Supabase SQL Editor."
+        "This usually means the event does not exist, or the 'events_delete_own' policy is blocking deletion of a shared event. " +
+        "Please run the updated SQL policies from migration.sql in your Supabase SQL Editor."
       )
     };
   }

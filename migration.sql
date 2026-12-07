@@ -79,6 +79,46 @@ CREATE POLICY "profiles_update_own" ON public.profiles
   FOR UPDATE USING (auth.uid() = id);
 
 -- 3b. EVENTS (references friendships — must come after friendships table creation)
+-- Helper runs as SECURITY DEFINER to avoid RLS recursion between events and event_attendees.
+CREATE OR REPLACE FUNCTION public.can_manage_event(
+  target_event_id UUID,
+  event_owner_id UUID,
+  target_event_type TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+SET search_path = public
+AS $$
+  SELECT
+    event_owner_id = auth.uid()
+    OR (
+      target_event_type = 'group'
+      AND (
+        EXISTS (
+          SELECT 1
+          FROM public.event_attendees ea
+          WHERE ea.event_id = target_event_id
+            AND ea.user_id = auth.uid()
+        )
+        OR (
+          NOT EXISTS (
+            SELECT 1
+            FROM public.event_attendees ea
+            WHERE ea.event_id = target_event_id
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM public.friendships f
+            WHERE (f.user_id_1 = auth.uid() AND f.user_id_2 = event_owner_id)
+               OR (f.user_id_2 = auth.uid() AND f.user_id_1 = event_owner_id)
+          )
+        )
+      )
+    );
+$$;
+
 DROP POLICY IF EXISTS "events_select_own_and_friends" ON public.events;
 CREATE POLICY "events_select_own_and_friends" ON public.events
   FOR SELECT USING (
@@ -94,10 +134,13 @@ CREATE POLICY "events_insert_own" ON public.events
   FOR INSERT WITH CHECK (user_id = auth.uid());
 DROP POLICY IF EXISTS "events_update_own" ON public.events;
 CREATE POLICY "events_update_own" ON public.events
-  FOR UPDATE USING (user_id = auth.uid());
+  FOR UPDATE
+  USING (public.can_manage_event(id, user_id, event_type))
+  WITH CHECK (public.can_manage_event(id, user_id, event_type));
 DROP POLICY IF EXISTS "events_delete_own" ON public.events;
 CREATE POLICY "events_delete_own" ON public.events
-  FOR DELETE USING (user_id = auth.uid());
+  FOR DELETE
+  USING (public.can_manage_event(id, user_id, event_type));
 
 -- 3c. FRIEND REQUESTS
 DROP POLICY IF EXISTS "friend_requests_insert" ON public.friend_requests;

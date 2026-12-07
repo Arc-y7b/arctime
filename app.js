@@ -101,6 +101,9 @@ function mapDbEventToAppEvent(dbEvent) {
     notes: dbEvent.notes,
     eventType: dbEvent.event_type,
     userId: dbEvent.user_id,
+    attendees: Array.isArray(dbEvent.event_attendees)
+      ? dbEvent.event_attendees.map(a => a.user_id)
+      : [],
     createdAt: dbEvent.created_at
   };
 }
@@ -1255,7 +1258,12 @@ function renderSharedEventsWidget() {
     const emoji = emojis[event.category] || '🍿';
     
     let dotsHtml = '<span class="mini-attendee-dot" style="background-color: #3b82f6" title="You"></span>';
-    event.attendees.forEach(fid => {
+    const participantIds = new Set(event.attendees || []);
+    if (event.userId && event.userId !== state.userId) {
+      participantIds.add(event.userId);
+    }
+    participantIds.forEach(fid => {
+      if (fid === state.userId) return;
       const f = state.friends[fid];
       if (f) {
         dotsHtml += `<span class="mini-attendee-dot" style="background-color: ${f.color}" title="${f.name}"></span>`;
@@ -1562,6 +1570,7 @@ bookingForm.addEventListener('submit', async (e) => {
   
   // Gather checked invitees
   const checkboxes = document.querySelectorAll('input[name="invitedFriend"]:checked');
+  const invitees = Array.from(checkboxes).map(cb => cb.value);
   const activeButtons = document.querySelectorAll('.weekday-btn.active');
   const selectedDays = Array.from(activeButtons).map(btn => parseInt(btn.dataset.day, 10));
   
