@@ -127,6 +127,15 @@ async function arctimeCreateEvent(event) {
     .insert(event)
     .select()
     .single();
+  if (error && /event_date/i.test(error.message || '')) {
+    return {
+      data: null,
+      error: new Error(
+        "Database is missing the 'event_date' column on public.events. " +
+        "Please run the updated migration.sql in your Supabase SQL Editor."
+      )
+    };
+  }
   return { data, error };
 }
 
@@ -137,7 +146,18 @@ async function arctimeUpdateEvent(eventId, updates) {
     .eq('id', eventId)
     .select()
     .maybeSingle();
-  if (error) return { data: null, error };
+  if (error) {
+    if (/event_date/i.test(error.message || '')) {
+      return {
+        data: null,
+        error: new Error(
+          "Database is missing the 'event_date' column on public.events. " +
+          "Please run the updated migration.sql in your Supabase SQL Editor."
+        )
+      };
+    }
+    return { data: null, error };
+  }
   if (!data) {
     return {
       data: null,

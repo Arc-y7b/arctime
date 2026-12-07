@@ -1,6 +1,16 @@
 import { ViewportBoundary, MobileCalendarState, SwipeGestureDetector, isPastDay, MobilePresenter } from './mobile.js?v=3.2';
 import { readCalendarState, createCalendarUrl } from './calendar-url.js';
 import { appendChatMessageContent } from './chat-links.js';
+import {
+  formatDateKey,
+  parseDateKey,
+  getWeekdayIndexFromDateKey,
+  getDateKeyForWeekDay,
+  resolveEventDateKey,
+  gmtEventToDisplay,
+  displayDateTimeToGmt,
+  isDateTimeInPast
+} from './event-dates.js?v=1.0';
 
 /**
  * ARCTIME CLIENT ENGINE
@@ -94,6 +104,7 @@ function mapDbEventToAppEvent(dbEvent) {
     id: dbEvent.id,
     owner: owner,
     title: dbEvent.title,
+    eventDate: resolveEventDateKey(dbEvent),
     dayIndex: dbEvent.day_index,
     startTime: dbEvent.start_time,
     endTime: dbEvent.end_time,
@@ -280,18 +291,19 @@ function intersectIntervalLists(listA, listB) {
 function calculateCommonFreeSlots(durationMins) {
   const commonSlots = [];
   
-  // Loop through days: Mon to Sun
+  // Loop through days: Mon to Sun of the active week
   for (let d = 0; d < 7; d++) {
+    const dayDateKey = getDateKeyForWeekDay(state.currentWeekStart, d);
     // Initial free range: 24 Hour Day (0 to 1440 minutes)
     let dayFreeIntervals = [{ start: 0, end: 1440 }];
     
-    // Gather all relevant events causing "busy" states on this day
+    // Gather all relevant events causing "busy" states on this exact date
     const busyEvents = [];
     
     // 1. User events (if user set their status to busy, we count their calendar. 
     // Usually coordination apps require user calendar. Let's make Aarav always synced)
     state.events.forEach(event => {
-      if (event.dayIndex === d) {
+      if (event.eventDate === dayDateKey) {
         const start = timeToMinutes(event.startTime);
         const end = timeToMinutes(event.endTime);
         
@@ -714,10 +726,12 @@ function renderWeekView() {
             }
             const duration = copiedEndMin - copiedStartMin;
             
-            // Convert clicked start time on display day d to GMT
-            const gmtTimes = displayToGmt(d, startTimeStr);
-            const gmtDayIndex = gmtTimes.dayIndex;
-            const gmtStartTime = gmtTimes.timeStr;
+            // Convert clicked start time on this exact display date to GMT
+            const columnDateKey = getDateKeyForWeekDay(state.currentWeekStart, d);
+            const gmtDateTime = displayDateTimeToGmt(columnDateKey, startTimeStr, state.timezone);
+            const gmtEventDate = gmtDateTime.eventDate;
+            const gmtDayIndex = gmtDateTime.dayIndex;
+            const gmtStartTime = gmtDateTime.timeStr;
             
             // Calculate End Time in GMT
             const startMinGmt = timeToMinutes(gmtStartTime);
@@ -725,7 +739,7 @@ function renderWeekView() {
             
             if (endMinGmt > 1440) {
               showToast('Pasted slot would exceed midnight in GMT! Opening booking modal instead.', 'info');
-              openBookingModal(d, startTimeStr, endTimeStr);
+              openBookingModal(d, startTimeStr, endTimeStr, null, columnDateKey);
               return;
             }
             
@@ -735,6 +749,7 @@ function renderWeekView() {
             const { data: newEvent, error: pasteError } = await arctimeCreateEvent({
               user_id: state.userId,
               title: state.copiedEvent.title,
+              event_date: gmtEventDate,
               day_index: gmtDayIndex,
               start_time: gmtStartTime,
               end_time: gmtEndTime,
@@ -767,18 +782,19 @@ function renderWeekView() {
       }
     });
 
-    // 1. Gather all events visible for this day (mapped from GMT to Display timezone)
+    // 1. Gather all events visible for this exact date (mapped from GMT to Display timezone)
+    const columnDateKey = getDateKeyForWeekDay(state.currentWeekStart, d);
     const dayEvents = state.events.map(event => {
-      const displayStart = gmtToDisplay(event.dayIndex, event.startTime);
-      const displayEnd = gmtToDisplay(event.dayIndex, event.endTime);
+      const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
       return {
         ...event,
-        displayDayIndex: displayStart.dayIndex,
-        displayStartTime: displayStart.timeStr,
-        displayEndTime: displayEnd.timeStr
+        displayDate: display.eventDate,
+        displayDayIndex: display.dayIndex,
+        displayStartTime: display.startTime,
+        displayEndTime: display.endTime
       };
     }).filter(event => {
-      if (event.displayDayIndex !== d) return false;
+      if (event.displayDate !== columnDateKey) return false;
       
       // User is always visible
       if (event.owner === 'user') return true;
@@ -1006,97 +1022,91 @@ function renderMonthView() {
     eventsList.className = 'month-events-list';
     dayCell.appendChild(eventsList);
     
-    // If in active week, map to day index (0 to 6) and fetch events
-    let dayIndexInActiveWeek = -1;
-    if (isInActiveWeek) {
-      const diffTime = Math.abs(cellDate - activeWeekStart);
-      dayIndexInActiveWeek = Math.round(diffTime / (1000 * 60 * 60 * 24));
-    }
+    // Match events strictly by this cell's exact calendar date (YYYY-MM-DD)
+    const cellDateKey = formatDateKey(cellDate);
+    const cellDayIndex = getWeekdayIndexFromDateKey(cellDateKey);
+    const dayEvents = state.events.map(event => {
+      const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
+      return {
+        ...event,
+        displayDate: display.eventDate,
+        displayDayIndex: display.dayIndex,
+        displayStartTime: display.startTime,
+        displayEndTime: display.endTime
+      };
+    }).filter(event => {
+      if (event.displayDate !== cellDateKey) return false;
+      if (event.owner === 'user') return true;
+      if (event.owner === 'shared') return true;
+      if (state.selectedFriends.includes(event.owner)) return true;
+      return false;
+    });
     
-    if (dayIndexInActiveWeek >= 0 && dayIndexInActiveWeek <= 6) {
-      const dayEvents = state.events.map(event => {
-        const displayStart = gmtToDisplay(event.dayIndex, event.startTime);
-        const displayEnd = gmtToDisplay(event.dayIndex, event.endTime);
-        return {
-          ...event,
-          displayDayIndex: displayStart.dayIndex,
-          displayStartTime: displayStart.timeStr,
-          displayEndTime: displayEnd.timeStr
-        };
-      }).filter(event => {
-        if (event.displayDayIndex !== dayIndexInActiveWeek) return false;
-        if (event.owner === 'user') return true;
-        if (event.owner === 'shared') return true;
-        if (state.selectedFriends.includes(event.owner)) return true;
-        return false;
-      });
+    // Sort dayEvents by start time
+    dayEvents.sort((a, b) => timeToMinutes(a.displayStartTime) - timeToMinutes(b.displayStartTime));
+    
+    // Render at most 3 events, and "+X more" if exceeded
+    const maxPills = 3;
+    dayEvents.slice(0, maxPills).forEach(event => {
+      const startMin = timeToMinutes(event.displayStartTime);
+      const endMin = timeToMinutes(event.displayEndTime);
       
-      // Sort dayEvents by start time
-      dayEvents.sort((a, b) => timeToMinutes(a.displayStartTime) - timeToMinutes(b.displayStartTime));
+      let primaryColor = '#3b82f6';
+      let ownerName = state.username.split(' ')[0];
+      let displayTitle = event.title;
+      let hoverTitle = `${event.title}\nTime: ${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)} (${state.timezone})\nOwner: ${ownerName}\nNotes: ${event.notes || 'None'}`;
       
-      // Render at most 3 events, and "+X more" if exceeded
-      const maxPills = 3;
-      dayEvents.slice(0, maxPills).forEach(event => {
-        const startMin = timeToMinutes(event.displayStartTime);
-        const endMin = timeToMinutes(event.displayEndTime);
-        
-        let primaryColor = '#3b82f6';
-        let ownerName = state.username.split(' ')[0];
-        let displayTitle = event.title;
-        let hoverTitle = `${event.title}\nTime: ${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)} (${state.timezone})\nOwner: ${ownerName}\nNotes: ${event.notes || 'None'}`;
-        
-        const pill = document.createElement('div');
-        pill.className = `month-event-pill ${event.category || 'hangout'}`;
-        
-        if (event.owner === 'shared') {
-          primaryColor = '#06b6d4';
-          ownerName = 'Shared';
-          pill.style.background = 'rgba(6, 182, 212, 0.15)';
-          pill.style.borderLeftColor = '#22d3ee';
-        } else if (event.owner !== 'user') {
-          const friend = state.friends[event.owner];
-          primaryColor = friend ? friend.color : '#64748b';
-          ownerName = friend ? friend.name.split(' ')[0] : 'Friend';
-          pill.style.background = `${primaryColor}22`;
-          pill.style.borderLeftColor = primaryColor;
+      const pill = document.createElement('div');
+      pill.className = `month-event-pill ${event.category || 'hangout'}`;
+      
+      if (event.owner === 'shared') {
+        primaryColor = '#06b6d4';
+        ownerName = 'Shared';
+        pill.style.background = 'rgba(6, 182, 212, 0.15)';
+        pill.style.borderLeftColor = '#22d3ee';
+      } else if (event.owner !== 'user') {
+        const friend = state.friends[event.owner];
+        primaryColor = friend ? friend.color : '#64748b';
+        ownerName = friend ? friend.name.split(' ')[0] : 'Friend';
+        pill.style.background = `${primaryColor}22`;
+        pill.style.borderLeftColor = primaryColor;
+      } else {
+        if (state.privacyLevel === 'freebusy') {
+          displayTitle = 'Busy 🔒';
+          hoverTitle = `Busy\nTime: ${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)} (${state.timezone})\n(Details hidden from friends)`;
+          pill.style.background = 'rgba(100, 116, 139, 0.1)';
+          pill.style.borderLeftColor = '#64748b';
+          primaryColor = '#64748b';
+        } else if (state.privacyLevel === 'private') {
+          displayTitle = 'Private Slot 👁️‍🗨️';
+          hoverTitle = `Private Slot\nTime: ${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)} (${state.timezone})\n(Hidden from friends completely)`;
+          pill.style.background = 'rgba(239, 68, 68, 0.05)';
+          pill.style.borderLeftColor = '#ef4444';
+          primaryColor = '#ef4444';
         } else {
-          if (state.privacyLevel === 'freebusy') {
-            displayTitle = 'Busy 🔒';
-            hoverTitle = `Busy\nTime: ${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)} (${state.timezone})\n(Details hidden from friends)`;
-            pill.style.background = 'rgba(100, 116, 139, 0.1)';
-            pill.style.borderLeftColor = '#64748b';
-            primaryColor = '#64748b';
-          } else if (state.privacyLevel === 'private') {
-            displayTitle = 'Private Slot 👁️‍🗨️';
-            hoverTitle = `Private Slot\nTime: ${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)} (${state.timezone})\n(Hidden from friends completely)`;
-            pill.style.background = 'rgba(239, 68, 68, 0.05)';
-            pill.style.borderLeftColor = '#ef4444';
-            primaryColor = '#ef4444';
-          } else {
-            pill.style.background = 'rgba(59, 130, 246, 0.15)';
-            pill.style.borderLeftColor = '#3b82f6';
-          }
+          pill.style.background = 'rgba(59, 130, 246, 0.15)';
+          pill.style.borderLeftColor = '#3b82f6';
         }
-        
-        pill.innerHTML = `
-          <span style="font-weight: 700; color: ${primaryColor}">${minutesToTwelveHourStr(startMin).split(' ')[0]}</span> ${displayTitle}
-        `;
-        pill.title = hoverTitle;
-        
-        pill.addEventListener('click', (e) => {
-          e.stopPropagation();
-          openEventActionModal(event, ownerName, displayTitle, DAY_NAMES[dayIndexInActiveWeek], startMin, endMin);
-        });
-        
-        eventsList.appendChild(pill);
+      }
+      
+      pill.innerHTML = `
+        <span style="font-weight: 700; color: ${primaryColor}">${minutesToTwelveHourStr(startMin).split(' ')[0]}</span> ${displayTitle}
+      `;
+      pill.title = hoverTitle;
+      
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openEventActionModal(event, ownerName, displayTitle, DAY_NAMES[cellDayIndex], startMin, endMin);
       });
       
-      if (dayEvents.length > maxPills) {
-        const moreBadge = document.createElement('span');
-        moreBadge.className = 'month-more-badge';
-        moreBadge.textContent = `+${dayEvents.length - maxPills} more`;
-        eventsList.appendChild(moreBadge);
-      }
+      eventsList.appendChild(pill);
+    });
+    
+    if (dayEvents.length > maxPills) {
+      const moreBadge = document.createElement('span');
+      moreBadge.className = 'month-more-badge';
+      moreBadge.textContent = `+${dayEvents.length - maxPills} more`;
+      eventsList.appendChild(moreBadge);
     }
     
     // Day cell click logic
@@ -1114,8 +1124,8 @@ function renderMonthView() {
         updateSmartSuggestions();
         showToast(`Switched active week to start on ${clickedMonday.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`);
       } else {
-        // In active week, open booking modal
-        openBookingModal(dayIndexInActiveWeek, '09:00', '10:00');
+        // In active week, open booking modal for this exact date
+        openBookingModal(cellDayIndex, '09:00', '10:00', null, cellDateKey);
       }
     });
     
@@ -1244,14 +1254,14 @@ function renderSharedEventsWidget() {
     const item = document.createElement('div');
     item.className = 'shared-event-item';
     
-    // Shift from GMT to display
-    const displayStart = gmtToDisplay(event.dayIndex, event.startTime);
-    const displayEnd = gmtToDisplay(event.dayIndex, event.endTime);
+    // Shift from GMT to display with exact date
+    const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
+    const displayDateObj = parseDateKey(display.eventDate) || getDateOfIndex(display.dayIndex);
     
-    const dayName = DAY_NAMES[displayStart.dayIndex];
-    const dateStr = getDateOfIndex(displayStart.dayIndex).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const startMin = timeToMinutes(displayStart.timeStr);
-    const endMin = timeToMinutes(displayEnd.timeStr);
+    const dayName = DAY_NAMES[display.dayIndex];
+    const dateStr = displayDateObj.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const startMin = timeToMinutes(display.startTime);
+    const endMin = timeToMinutes(display.endTime);
     
     // Icon category maps
     const emojis = { hangout: '🍿', study: '📚', dinner: '🍔', sports: '⚽', gaming: '🎮' };
@@ -1438,7 +1448,7 @@ function closePasteActionModal() {
   pasteActionModal.classList.remove('open');
 }
 
-function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00', editingEvent = null) {
+function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00', editingEvent = null, targetDateKey = null) {
   state.editingEventId = editingEvent ? editingEvent.id : null;
   
   const modalTitleEl = document.querySelector('#bookingModal .modal-header h3');
@@ -1447,18 +1457,25 @@ function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00'
   let targetDayIndex = dayIndex;
   let targetStartTime = startTimeStr;
   let targetEndTime = endTimeStr;
+  let resolvedDateKey = targetDateKey || getDateKeyForWeekDay(state.currentWeekStart, targetDayIndex);
   
   if (editingEvent) {
     if (modalTitleEl) modalTitleEl.textContent = editingEvent.owner === 'user' ? 'Edit Personal Slot' : 'Edit Group Activity';
     if (submitBtnEl) submitBtnEl.textContent = 'Save Changes';
     
-    // Convert GMT event times to active display timezone
-    const displayStart = gmtToDisplay(editingEvent.dayIndex, editingEvent.startTime);
-    const displayEnd = gmtToDisplay(editingEvent.dayIndex, editingEvent.endTime);
+    // Convert GMT event date & times to active display timezone
+    const display = gmtEventToDisplay(
+      editingEvent.eventDate,
+      editingEvent.dayIndex,
+      editingEvent.startTime,
+      editingEvent.endTime,
+      state.timezone
+    );
     
-    targetDayIndex = displayStart.dayIndex;
-    targetStartTime = displayStart.timeStr;
-    targetEndTime = displayEnd.timeStr;
+    targetDayIndex = display.dayIndex;
+    targetStartTime = display.startTime;
+    targetEndTime = display.endTime;
+    if (display.eventDate) resolvedDateKey = display.eventDate;
     
     document.getElementById('eventTitle').value = editingEvent.title;
     document.getElementById('eventCategory').value = editingEvent.category || 'Busy';
@@ -1471,13 +1488,6 @@ function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00'
       typeRadio.checked = true;
       typeRadio.dispatchEvent(new Event('change'));
     }
-    
-    const repeatGroup = document.getElementById('daySelectorGroup');
-    if (repeatGroup) repeatGroup.style.display = 'none';
-
-    document.querySelectorAll('.weekday-btn').forEach(btn => {
-      btn.classList.toggle('active', parseInt(btn.dataset.day, 10) === targetDayIndex);
-    });
   } else {
     if (modalTitleEl) modalTitleEl.textContent = 'Book Group Activity';
     if (submitBtnEl) submitBtnEl.textContent = 'Create Shared Event';
@@ -1492,27 +1502,13 @@ function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00'
       personalRadio.checked = true;
       personalRadio.dispatchEvent(new Event('change'));
     }
-    
-    const repeatGroup = document.getElementById('daySelectorGroup');
-    if (repeatGroup) repeatGroup.style.display = 'block';
-    
-    // Set active states on weekday buttons
-    document.querySelectorAll('.weekday-btn').forEach(btn => {
-      const d = parseInt(btn.dataset.day, 10);
-      if (d === targetDayIndex) {
-        btn.classList.add('active');
-      } else {
-        btn.classList.remove('active');
-      }
-    });
   }
-  
-  const targetDate = getDateOfIndex(targetDayIndex);
-  const yyyy = targetDate.getFullYear();
-  const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
-  const dd = String(targetDate.getDate()).padStart(2, '0');
-  
-  document.getElementById('eventDate').value = `${yyyy}-${mm}-${dd}`;
+
+  // Single-date booking: hide multi-weekday selector so slots only apply to the exact chosen date
+  const repeatGroup = document.getElementById('daySelectorGroup');
+  if (repeatGroup) repeatGroup.style.display = 'none';
+
+  document.getElementById('eventDate').value = resolvedDateKey;
   document.getElementById('eventStartTime').value = targetStartTime;
   
   const startMin = timeToMinutes(targetStartTime);
@@ -1571,59 +1567,39 @@ bookingForm.addEventListener('submit', async (e) => {
   // Gather checked invitees
   const checkboxes = document.querySelectorAll('input[name="invitedFriend"]:checked');
   const invitees = Array.from(checkboxes).map(cb => cb.value);
-  const activeButtons = document.querySelectorAll('.weekday-btn.active');
-  const selectedDays = Array.from(activeButtons).map(btn => parseInt(btn.dataset.day, 10));
-  
-  if (selectedDays.length === 0) {
-    showToast('Please select at least one day!', 'info');
+
+  const selectedDate = parseDateKey(rawDate);
+  if (!selectedDate) {
+    showToast('Please select a valid date!', 'info');
+    return;
+  }
+  const selectedDateKey = formatDateKey(selectedDate);
+
+  // Prevent booking events in the past
+  if (isDateTimeInPast(selectedDateKey, startTimeStr)) {
+    showToast('Cannot book slots in the past!', 'info');
+    return;
+  }
+
+  const gmtDateTime = displayDateTimeToGmt(selectedDateKey, startTimeStr, state.timezone);
+  const gmtEventDate = gmtDateTime.eventDate;
+  const gmtDayIndex = gmtDateTime.dayIndex;
+  const gmtStartTime = gmtDateTime.timeStr;
+
+  const startMinGmt = timeToMinutes(gmtStartTime);
+  const endMinGmt = startMinGmt + duration;
+  const gmtEndTime = minutesToTimeStr(endMinGmt);
+
+  if (endMinGmt > 1440) {
+    showToast('Activity must finish before midnight!', 'info');
     return;
   }
   
-  const isMultiDay = selectedDays.length > 1;
-  
-  // Prevent booking events in the past (only for single day bookings)
-  const today = new Date();
-  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const [startHour, startMin] = startTimeStr.split(':').map(Number);
-  
-  if (!isMultiDay) {
-    const targetDay = selectedDays[0];
-    const dateOfColumn = getDateOfIndex(targetDay);
-    const columnStart = new Date(dateOfColumn.getFullYear(), dateOfColumn.getMonth(), dateOfColumn.getDate());
-    
-    if (columnStart < todayStart) {
-      showToast('Cannot book slots in the past!', 'info');
-      return;
-    }
-    
-    if (columnStart.getTime() === todayStart.getTime()) {
-      const currentMin = today.getHours() * 60 + today.getMinutes();
-      const bookingMin = startHour * 60 + startMin;
-      if (bookingMin < currentMin) {
-        showToast('Cannot book slots in the past!', 'info');
-        return;
-      }
-    }
-  }
-  
-  // EDIT: update existing event
+  // EDIT: update existing event (pinned strictly to the single chosen date)
   if (state.editingEventId) {
-    const targetDay = selectedDays[0];
-    const gmtTimes = displayToGmt(targetDay, startTimeStr);
-    const gmtDayIndex = gmtTimes.dayIndex;
-    const gmtStartTime = gmtTimes.timeStr;
-    
-    const startMinGmt = timeToMinutes(gmtStartTime);
-    const endMinGmt = startMinGmt + duration;
-    const gmtEndTime = minutesToTimeStr(endMinGmt);
-    
-    if (endMinGmt > 1440) {
-      showToast('Activity must finish before midnight!', 'info');
-      return;
-    }
-
     const { error: updateError } = await arctimeUpdateEvent(state.editingEventId, {
       title,
+      event_date: gmtEventDate,
       day_index: gmtDayIndex,
       start_time: gmtStartTime,
       end_time: gmtEndTime,
@@ -1646,93 +1622,30 @@ bookingForm.addEventListener('submit', async (e) => {
     return;
   }
   
-  // CREATE new event(s)
-  if (isMultiDay) {
-    const promises = [];
-    selectedDays.forEach(d => {
-      const gmtT = displayToGmt(d, startTimeStr);
-      const gmtD = gmtT.dayIndex;
-      const gmtS = gmtT.timeStr;
-      
-      const startMinG = timeToMinutes(gmtS);
-      const endMinG = startMinG + duration;
-      const gmtE = minutesToTimeStr(endMinG);
-      
-      if (endMinG <= 1440) {
-        promises.push(arctimeCreateEvent({
-          user_id: state.userId,
-          title,
-          day_index: gmtD,
-          start_time: gmtS,
-          end_time: gmtE,
-          event_type: eventType,
-          category,
-          notes
-        }));
-      }
-    });
-    
-    const results = await Promise.all(promises);
-    
-    // Check if any errors occurred
-    const errors = results.filter(r => r.error);
-    if (errors.length > 0) {
-      showToast('Failed to create some recurring events: ' + errors[0].error.message, 'info');
-    }
-    
-    // Add attendees for group events
-    if (eventType === 'group' && invitees.length > 0) {
-      const attendeePromises = [];
-      results.forEach(res => {
-        if (res.data && res.data.id) {
-          attendeePromises.push(arctimeAddAttendees(res.data.id, invitees));
-        }
-      });
-      const attendeeResults = await Promise.all(attendeePromises);
-      const attendeeErrors = attendeeResults.filter(r => r.error);
-      if (attendeeErrors.length > 0) {
-        console.error('Failed to add attendees for some repeating events:', attendeeErrors.map(f => f.error));
-        showToast('Warning: Failed to invite friends to some repeating group events!', 'info');
-      }
-    }
-  } else {
-    const targetDay = selectedDays[0];
-    const gmtTimes = displayToGmt(targetDay, startTimeStr);
-    const gmtDayIndex = gmtTimes.dayIndex;
-    const gmtStartTime = gmtTimes.timeStr;
-    
-    const startMinGmt = timeToMinutes(gmtStartTime);
-    const endMinGmt = startMinGmt + duration;
-    const gmtEndTime = minutesToTimeStr(endMinGmt);
-    
-    if (endMinGmt > 1440) {
-      showToast('Activity must finish before midnight!', 'info');
-      return;
-    }
-
-    const { data: newEvent, error: createError } = await arctimeCreateEvent({
-      user_id: state.userId,
-      title,
-      day_index: gmtDayIndex,
-      start_time: gmtStartTime,
-      end_time: gmtEndTime,
-      event_type: eventType,
-      category,
-      notes
-    });
-    
-    if (createError) {
-      showToast('Failed to create event: ' + createError.message, 'info');
-      return;
-    }
-    
-    // Add attendees for group events
-    if (eventType === 'group' && invitees.length > 0) {
-      const { error: attendeeError } = await arctimeAddAttendees(newEvent.id, invitees);
-      if (attendeeError) {
-        console.error('Failed to add attendees in Supabase:', attendeeError);
-        showToast('Warning: Failed to invite friends to group event!', 'info');
-      }
+  // CREATE single event on this exact date only
+  const { data: newEvent, error: createError } = await arctimeCreateEvent({
+    user_id: state.userId,
+    title,
+    event_date: gmtEventDate,
+    day_index: gmtDayIndex,
+    start_time: gmtStartTime,
+    end_time: gmtEndTime,
+    event_type: eventType,
+    category,
+    notes
+  });
+  
+  if (createError) {
+    showToast('Failed to create event: ' + createError.message, 'info');
+    return;
+  }
+  
+  // Add attendees for group events
+  if (eventType === 'group' && invitees.length > 0) {
+    const { error: attendeeError } = await arctimeAddAttendees(newEvent.id, invitees);
+    if (attendeeError) {
+      console.error('Failed to add attendees in Supabase:', attendeeError);
+      showToast('Warning: Failed to invite friends to group event!', 'info');
     }
   }
   
@@ -1740,17 +1653,9 @@ bookingForm.addEventListener('submit', async (e) => {
   closeBookingModal();
   
   if (eventType === 'personal') {
-    if (isMultiDay) {
-      addNotification('Calendar Blocked', `Blocked personal busy times for selected days: "${title}"`, 'warning');
-    } else {
-      addNotification('Calendar Blocked', `Blocked personal busy time: "${title}"`, 'warning');
-    }
+    addNotification('Calendar Blocked', `Blocked personal busy time on ${selectedDateKey}: "${title}"`, 'warning');
   } else {
-    if (isMultiDay) {
-      addNotification('Group Plans Booked', `Successfully booked plans for selected days: "${title}"`, 'success');
-    } else {
-      addNotification('Group Plan Booked', `Successfully booked "${title}" together!`, 'success');
-    }
+    addNotification('Group Plan Booked', `Successfully booked "${title}" on ${selectedDateKey}!`, 'success');
   }
   
   renderCalendar();
@@ -1845,7 +1750,17 @@ document.querySelectorAll('.status-btn').forEach(btn => {
     
     if (statusVal === 'busy') {
       addNotification('My Status: Busy', 'Status set to BUSY. Added overlay block to your schedule.', 'warning');
-      state.events.push({ id: 'u-busy-temp', title: 'User Blocked Time', dayIndex: 0, startTime: '11:00', endTime: '13:00', owner: 'user', category: 'study' });
+      const todayKey = formatDateKey(new Date());
+      state.events.push({
+        id: 'u-busy-temp',
+        title: 'User Blocked Time',
+        eventDate: todayKey,
+        dayIndex: getWeekdayIndexFromDateKey(todayKey),
+        startTime: '11:00',
+        endTime: '13:00',
+        owner: 'user',
+        category: 'study'
+      });
     } else {
       addNotification('My Status: Free', 'Status set to AVAILABLE. Cleared blocked slots.', 'success');
       state.events = state.events.filter(e => e.id !== 'u-busy-temp');
@@ -3185,6 +3100,7 @@ function renderDirectory() {
           state.events.push({
             id: `${friend.id}-sim-busy`,
             title: 'Simulated Busy Slot 🛑',
+            eventDate: getDateKeyForWeekDay(state.currentWeekStart, 2),
             dayIndex: 2,
             startTime: '13:00',
             endTime: '17:00',
@@ -3674,7 +3590,7 @@ if (openPersonalBookingBtn) {
     const startTimeStr = `${currentHour.toString().padStart(2, '0')}:00`;
     const endTimeStr = `${((currentHour + 1) % 24).toString().padStart(2, '0')}:00`;
     
-    openBookingModal(dayOfWeek, startTimeStr, endTimeStr);
+    openBookingModal(dayOfWeek, startTimeStr, endTimeStr, null, formatDateKey(today));
   });
 }
 

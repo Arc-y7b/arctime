@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS public.events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE NOT NULL,
   title TEXT NOT NULL,
+  event_date DATE,
   day_index SMALLINT NOT NULL CHECK (day_index >= 0 AND day_index <= 6),
   start_time TEXT NOT NULL,
   end_time TEXT NOT NULL,
@@ -29,6 +30,17 @@ CREATE TABLE IF NOT EXISTS public.events (
   event_type TEXT DEFAULT 'personal' CHECK (event_type IN ('personal', 'group')),
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Ensure existing databases gain exact single-day event_date support without losing rows
+ALTER TABLE public.events
+  ADD COLUMN IF NOT EXISTS event_date DATE;
+
+UPDATE public.events
+SET event_date = (date_trunc('week', COALESCE(created_at, now()) AT TIME ZONE 'UTC')::date + day_index)
+WHERE event_date IS NULL;
+
+CREATE INDEX IF NOT EXISTS events_event_date_idx
+  ON public.events (event_date);
 
 CREATE TABLE IF NOT EXISTS public.friend_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
