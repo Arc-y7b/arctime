@@ -2295,6 +2295,14 @@ body {
   box-shadow: 0 0 10px rgba(59, 130, 246, 0.4);
 }
 
+.day-header-dot {
+  display: none;
+}
+
+.mobile-day-plan-bar {
+  display: none;
+}
+
 /* ============================================================
    MOBILE RESPONSIVE STYLES (PORTRAIT VIEWPORTS)
    ============================================================ */
@@ -2339,7 +2347,8 @@ body {
 
   /* Calendar Grid adaptations */
   .is-mobile .calendar-wrapper {
-    height: calc(100% - 130px) !important; /* Subtract header + active day slider heights */
+    height: calc(100% - 60px) !important;
+    padding: 8px 10px 12px !important;
   }
 
   .is-mobile .days-columns-wrapper {
@@ -2348,9 +2357,12 @@ body {
 
   .is-mobile .calendar-grid-header {
     display: flex !important;
-    gap: 6px;
-    padding: 6px 12px;
-    background: rgba(13, 17, 28, 0.6);
+    gap: 4px;
+    padding: 8px 8px;
+    height: auto !important;
+    min-height: 68px;
+    flex-shrink: 0;
+    background: rgba(13, 17, 28, 0.72);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border-color);
@@ -2366,11 +2378,108 @@ body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 8px 4px;
+    padding: 6px 2px;
     border-radius: 12px;
     cursor: pointer;
+    touch-action: manipulation;
     border: 1px solid transparent;
     transition: all 0.2s ease;
+    position: relative;
+  }
+
+  .is-mobile .day-header-dot {
+    display: block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    margin-top: 4px;
+    background: transparent;
+    transition: background-color 0.2s ease;
+  }
+
+  .is-mobile .day-header.has-events .day-header-dot {
+    background: var(--accent-primary);
+    box-shadow: 0 0 6px rgba(59, 130, 246, 0.7);
+  }
+
+  .is-mobile .day-header.active-mobile-header.has-events .day-header-dot {
+    background: #93c5fd;
+  }
+
+  .is-mobile .mobile-day-plan-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    background: rgba(15, 23, 42, 0.75);
+    border-bottom: 1px solid var(--border-color);
+    flex-shrink: 0;
+  }
+
+  .is-mobile .mobile-day-plan-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .is-mobile .mobile-day-plan-date {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .is-mobile .mobile-day-plan-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 3px 8px;
+    border-radius: 999px;
+  }
+
+  .is-mobile .mobile-day-plan-count.has-plans {
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.16);
+  }
+
+  .is-mobile .mobile-day-plan-chips {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .is-mobile .mobile-day-plan-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .is-mobile .mobile-day-plan-chips:empty {
+    display: none;
+  }
+
+  .is-mobile .mobile-day-plan-chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(59, 130, 246, 0.35);
+    border-left: 3px solid var(--accent-primary);
+    background: rgba(59, 130, 246, 0.14);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .is-mobile .mobile-day-plan-chip-time {
+    color: var(--text-secondary);
+    font-weight: 500;
+    font-size: 11px;
   }
 
   .is-mobile .day-header.active-mobile-header {

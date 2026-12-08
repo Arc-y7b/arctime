@@ -613,6 +613,34 @@ function renderActiveAttendeeChips() {
   });
 }
 
+function getVisibleEventsForDateKey(dateKey) {
+  return state.events.map(event => {
+    const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
+    return {
+      ...event,
+      displayDate: display.eventDate,
+      displayDayIndex: display.dayIndex,
+      displayStartTime: display.startTime,
+      displayEndTime: display.endTime
+    };
+  }).filter(event => {
+    if (event.displayDate !== dateKey) return false;
+    if (event.owner === 'user') return true;
+    if (event.owner === 'shared') return true;
+    if (state.selectedFriends.includes(event.owner)) return true;
+    return false;
+  }).sort((a, b) => timeToMinutes(a.displayStartTime) - timeToMinutes(b.displayStartTime));
+}
+
+function updateDayHeaderEventIndicators() {
+  const headers = document.querySelectorAll('#calendarGridHeader .day-header');
+  headers.forEach((hdr, idx) => {
+    const dateKey = getDateKeyForWeekDay(state.currentWeekStart, idx);
+    const hasEvents = getVisibleEventsForDateKey(dateKey).length > 0;
+    hdr.classList.toggle('has-events', hasEvents);
+  });
+}
+
 // Generate the top day headers (Mon - Sun) with actual calendar dates
 function renderCalendarHeader() {
   // Clear headers except first space
@@ -628,6 +656,8 @@ function renderCalendarHeader() {
                       
     const dayHeader = document.createElement('div');
     dayHeader.className = `day-header ${isSameDay ? 'is-today' : ''}`;
+    dayHeader.setAttribute('role', 'button');
+    dayHeader.setAttribute('tabindex', '0');
     
     const dayLabel = DAY_NAMES[i].substring(0, 3);
     const dateNum = date.getDate();
@@ -635,13 +665,14 @@ function renderCalendarHeader() {
     dayHeader.innerHTML = `
       <span class="day-header-name">${dayLabel}</span>
       <span class="day-header-number">${dateNum}</span>
+      <span class="day-header-dot" aria-hidden="true"></span>
     `;
     
-    // Mobile active day click listener
+    // Mobile active day click listener: switch to tapped day & jump straight to its plan
     dayHeader.addEventListener('click', () => {
       if (document.body.classList.contains('is-mobile') && mobilePresenter) {
         mobilePresenter.state.activeDayIndex = i;
-        updateMobileActiveDay();
+        updateMobileActiveDay({ scrollToEvents: true });
       }
     });
     
@@ -654,6 +685,7 @@ function renderCalendarHeader() {
   const startYear = state.currentWeekStart.getFullYear();
   currentDateDisplay.textContent = `${startMonth} ${startYear}`;
   
+  updateDayHeaderEventIndicators();
   if (typeof updateMobileActiveDay === 'function') {
     updateMobileActiveDay();
   }
@@ -944,6 +976,7 @@ function renderWeekView() {
     daysColumnsWrapper.appendChild(dayColumn);
   }
   
+  updateDayHeaderEventIndicators();
   if (typeof updateMobileActiveDay === 'function') {
     updateMobileActiveDay();
   }
@@ -1884,6 +1917,7 @@ prevWeekBtn.addEventListener('click', () => {
     state.currentWeekStart.setDate(state.currentWeekStart.getDate() - 7);
     renderCalendarHeader();
     renderCalendar();
+    updateMobileActiveDay({ scrollToEvents: true });
     updateSmartSuggestions();
     showToast('Switched to previous week');
   }
@@ -1908,6 +1942,7 @@ nextWeekBtn.addEventListener('click', () => {
     state.currentWeekStart.setDate(state.currentWeekStart.getDate() + 7);
     renderCalendarHeader();
     renderCalendar();
+    updateMobileActiveDay({ scrollToEvents: true });
     updateSmartSuggestions();
     showToast('Switched to next week');
   }
@@ -1919,8 +1954,12 @@ todayBtn.addEventListener('click', () => {
   today.setDate(today.getDate() - daysSinceMonday);
   today.setHours(0, 0, 0, 0);
   state.currentWeekStart = today;
+  if (mobilePresenter) {
+    mobilePresenter.state.activeDayIndex = daysSinceMonday;
+  }
   renderCalendarHeader();
   renderCalendar();
+  updateMobileActiveDay({ scrollToEvents: true });
   updateSmartSuggestions();
   if (state.activeView === 'month') {
     showToast('Centered to current month view');
@@ -3787,9 +3826,9 @@ function setupMobileAdaptation() {
     updateMobileFabVisibility();
   });
   
-  // Initial run (must activate the current mobile day column so events render immediately)
+  // Initial run (must activate the current mobile day column and scroll to its plan immediately)
   mobilePresenter.handleResize();
-  updateMobileActiveDay();
+  updateMobileActiveDay({ scrollToEvents: true });
   updateMobileFabVisibility();
   
   // Bind click listener for mobile Floating Action Button
@@ -3852,16 +3891,85 @@ function setupMobileAdaptation() {
       
       if (action === 'next') {
         mobilePresenter.state.changeActiveDay(1);
-        updateMobileActiveDay();
+        updateMobileActiveDay({ scrollToEvents: true });
       } else if (action === 'prev') {
         mobilePresenter.state.changeActiveDay(-1);
-        updateMobileActiveDay();
+        updateMobileActiveDay({ scrollToEvents: true });
       }
     }, { passive: true });
   }
 }
 
-function updateMobileActiveDay() {
+function renderMobileDayPlanBar(activeIndex, dayEvents) {
+  const dateEl = document.getElementById('mobileDayPlanDate');
+  const countEl = document.getElementById('mobileDayPlanCount');
+  const chipsEl = document.getElementById('mobileDayPlanChips');
+  if (!dateEl || !countEl || !chipsEl) return;
+
+  const activeDate = getDateOfIndex(activeIndex);
+  const formattedDate = activeDate.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric'
+  });
+  dateEl.textContent = formattedDate;
+
+  if (dayEvents.length === 0) {
+    countEl.textContent = 'Free all day';
+    countEl.classList.remove('has-plans');
+    chipsEl.innerHTML = '';
+    return;
+  }
+
+  countEl.textContent = dayEvents.length === 1 ? '1 plan' : `${dayEvents.length} plans`;
+  countEl.classList.add('has-plans');
+  chipsEl.innerHTML = '';
+
+  dayEvents.forEach(event => {
+    const startMin = timeToMinutes(event.displayStartTime);
+    const endMin = timeToMinutes(event.displayEndTime);
+    const timeLabel = `${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)}`;
+
+    let chipTitle = event.title || 'Busy';
+    let ownerName = state.username ? state.username.split(' ')[0] : 'You';
+    let borderColor = '#3b82f6';
+    if (event.owner === 'shared') {
+      ownerName = 'Shared';
+      borderColor = '#22d3ee';
+    } else if (event.owner !== 'user') {
+      const friend = state.friends[event.owner];
+      ownerName = friend ? friend.name.split(' ')[0] : 'Friend';
+      borderColor = friend ? friend.color : '#64748b';
+    }
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'mobile-day-plan-chip';
+    chip.style.borderLeftColor = borderColor;
+
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = chipTitle;
+
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'mobile-day-plan-chip-time';
+    timeSpan.textContent = timeLabel;
+
+    chip.appendChild(titleSpan);
+    chip.appendChild(timeSpan);
+
+    chip.addEventListener('click', () => {
+      const scrollContainer = document.querySelector('.calendar-grid-body-scroll');
+      if (scrollContainer) {
+        scrollContainer.scrollTop = Math.max(0, startMin - 45);
+      }
+      openEventActionModal(event, ownerName, chipTitle, DAY_NAMES[activeIndex], startMin, endMin);
+    });
+
+    chipsEl.appendChild(chip);
+  });
+}
+
+function updateMobileActiveDay(options = {}) {
   if (!mobilePresenter || !document.body.classList.contains('is-mobile')) return;
   
   const activeIndex = mobilePresenter.state.activeDayIndex;
@@ -3885,6 +3993,23 @@ function updateMobileActiveDay() {
       hdr.classList.remove('active-mobile-header');
     }
   });
+
+  // Update active day plan summary bar & scroll timeline straight to the day's events
+  const activeDateKey = getDateKeyForWeekDay(state.currentWeekStart, activeIndex);
+  const activeDayEvents = getVisibleEventsForDateKey(activeDateKey);
+  renderMobileDayPlanBar(activeIndex, activeDayEvents);
+
+  if (options.scrollToEvents) {
+    const scrollContainer = document.querySelector('.calendar-grid-body-scroll');
+    if (scrollContainer) {
+      if (activeDayEvents.length > 0) {
+        const firstStartMin = timeToMinutes(activeDayEvents[0].displayStartTime);
+        scrollContainer.scrollTop = Math.max(0, firstStartMin - 45);
+      } else {
+        scrollContainer.scrollTop = 450; // 7:30 AM default instead of midnight
+      }
+    }
+  }
 }
 
 // Make globally accessible

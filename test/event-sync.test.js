@@ -14,7 +14,7 @@ test('quick Busy status button persists blocked slots via Supabase instead of lo
   assert.doesNotMatch(section, /state\.events\.push\(\{[\s\S]*u-busy-temp/, 'Busy status must not push local-only u-busy-temp events');
 });
 
-test('mobile initial setup activates the current day column so events are visible immediately', async () => {
+test('mobile initial setup activates the current day column and scrolls to its plan immediately', async () => {
   const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
   const setupStart = source.indexOf('function setupMobileAdaptation()');
   const setupEnd = source.indexOf('// Bind click listener for mobile Floating Action Button');
@@ -23,9 +23,22 @@ test('mobile initial setup activates the current day column so events are visibl
   const initialBlock = source.slice(setupStart, setupEnd);
   assert.match(
     initialBlock,
-    /mobilePresenter\.handleResize\(\);\s*updateMobileActiveDay\(\);\s*updateMobileFabVisibility\(\);/,
-    'setupMobileAdaptation must call updateMobileActiveDay() during initial run'
+    /mobilePresenter\.handleResize\(\);\s*updateMobileActiveDay\(\{\s*scrollToEvents:\s*true\s*\}\);\s*updateMobileFabVisibility\(\);/,
+    'setupMobileAdaptation must call updateMobileActiveDay({ scrollToEvents: true }) during initial run'
   );
+});
+
+test('tapping a day header on mobile shows that day plan summary and scrolls to its events', async () => {
+  const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+
+  assert.match(source, /function updateDayHeaderEventIndicators\(\)/);
+  assert.match(source, /function renderMobileDayPlanBar\(activeIndex, dayEvents\)/);
+  assert.match(source, /mobilePresenter\.state\.activeDayIndex = i;\s*updateMobileActiveDay\(\{\s*scrollToEvents:\s*true\s*\}\);/);
+  assert.match(source, /scrollContainer\.scrollTop = Math\.max\(0, firstStartMin - 45\);/);
+  assert.match(html, /id="mobileDayPlanBar"/);
+  assert.match(css, /\.is-mobile \.day-header\.has-events \.day-header-dot/);
 });
 
 test('app refreshes events from Supabase when mobile tabs return to foreground or reconnect', async () => {
@@ -36,7 +49,8 @@ test('app refreshes events from Supabase when mobile tabs return to foreground o
   assert.match(source, /window\.addEventListener\('online'/);
 });
 
-test('index.html bumps app.js cache-busting query string for mobile clients', async () => {
+test('index.html bumps app.js and style.css cache-busting query strings for mobile clients', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<script type="module" src="app\.js\?v=3\.12"><\/script>/);
+  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.14">/);
+  assert.match(html, /<script type="module" src="app\.js\?v=3\.13"><\/script>/);
 });
