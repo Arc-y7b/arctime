@@ -1373,6 +1373,7 @@ function openEventActionModal(event, ownerName, displayTitle, displayDayName, st
         return;
       }
       state.events = state.events.filter(ev => ev.id !== event.id);
+      syncQuickBusyStatusUI();
       addNotification('Slot Removed', `Removed personal slot: "${event.title}"`, 'info');
       renderCalendar();
       updateSmartSuggestions();
@@ -1739,34 +1740,97 @@ timezoneSelect.addEventListener('change', async (e) => {
   renderSharedEventsWidget();
 });
 
-// User quick status button controls
+const QUICK_BUSY_NOTES = 'Quick Busy status block';
+
+function isQuickBusyEvent(event) {
+  return Boolean(
+    event &&
+    event.owner === 'user' &&
+    (event.notes === QUICK_BUSY_NOTES || event.id === 'u-busy-temp')
+  );
+}
+
+function syncQuickBusyStatusUI() {
+  const todayKey = formatDateKey(new Date());
+  const hasTodayQuickBusy = state.events.some(event => {
+    if (!isQuickBusyEvent(event)) return false;
+    const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
+    return display.eventDate === todayKey;
+  });
+  state.userAvailability = hasTodayQuickBusy ? 'busy' : 'free';
+  document.querySelectorAll('.status-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.status === state.userAvailability);
+  });
+}
+
+// User quick status button controls (persisted to Supabase so phone & PC stay in sync)
 document.querySelectorAll('.status-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
+    if (!state.userId) {
+      showToast('You must be signed in to update your availability', 'info');
+      return;
+    }
+
+    const statusVal = btn.dataset.status;
     document.querySelectorAll('.status-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    
-    const statusVal = btn.dataset.status;
     state.userAvailability = statusVal;
-    
+
+    const todayKey = formatDateKey(new Date());
+
     if (statusVal === 'busy') {
-      addNotification('My Status: Busy', 'Status set to BUSY. Added overlay block to your schedule.', 'warning');
-      const todayKey = formatDateKey(new Date());
-      state.events.push({
-        id: 'u-busy-temp',
-        title: 'User Blocked Time',
-        eventDate: todayKey,
-        dayIndex: getWeekdayIndexFromDateKey(todayKey),
-        startTime: '11:00',
-        endTime: '13:00',
-        owner: 'user',
-        category: 'study'
+      const alreadyBlocked = state.events.some(event => {
+        if (!isQuickBusyEvent(event)) return false;
+        const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
+        return display.eventDate === todayKey;
       });
+
+      if (!alreadyBlocked) {
+        const gmtStart = displayDateTimeToGmt(todayKey, '11:00', state.timezone);
+        const startMinGmt = timeToMinutes(gmtStart.timeStr);
+        const gmtEndTime = minutesToTimeStr(Math.min(1440, startMinGmt + 120));
+
+        const { error: createError } = await arctimeCreateEvent({
+          user_id: state.userId,
+          title: 'User Blocked Time',
+          event_date: gmtStart.eventDate,
+          day_index: gmtStart.dayIndex,
+          start_time: gmtStart.timeStr,
+          end_time: gmtEndTime,
+          event_type: 'personal',
+          category: 'Busy',
+          notes: QUICK_BUSY_NOTES
+        });
+
+        if (createError) {
+          showToast('Failed to sync busy block: ' + createError.message, 'info');
+          syncQuickBusyStatusUI();
+          return;
+        }
+      }
+
+      await saveEventsToStorage();
+      addNotification('My Status: Busy', 'Status set to BUSY. Saved blocked slot to your calendar.', 'warning');
     } else {
-      addNotification('My Status: Free', 'Status set to AVAILABLE. Cleared blocked slots.', 'success');
+      const quickBusyEvents = state.events.filter(isQuickBusyEvent);
+      for (const ev of quickBusyEvents) {
+        if (ev.id !== 'u-busy-temp') {
+          const { error: deleteError } = await arctimeDeleteEvent(ev.id);
+          if (deleteError) {
+            showToast('Failed to clear busy block: ' + deleteError.message, 'info');
+            syncQuickBusyStatusUI();
+            return;
+          }
+        }
+      }
       state.events = state.events.filter(e => e.id !== 'u-busy-temp');
+      await saveEventsToStorage();
+      addNotification('My Status: Free', 'Status set to AVAILABLE. Cleared blocked slots.', 'success');
     }
-    
+
+    syncQuickBusyStatusUI();
     renderCalendar();
+    renderSharedEventsWidget();
     updateSmartSuggestions();
   });
 });
@@ -2117,6 +2181,7 @@ async function loadAppData() {
     state.avatar = normalizeAvatarUrl(profile.avatar_url || state.avatar);
     state.timezone = profile.timezone || 'BST';
     state.privacyLevel = profile.privacy_level || 'freebusy';
+    if (timezoneSelect) timezoneSelect.value = state.timezone;
   }
   
   // Load events (RLS returns own + friends' events)
@@ -2192,6 +2257,7 @@ async function loadAppData() {
   
   renderFriendsSidebar();
   renderActiveAttendeeChips();
+  syncQuickBusyStatusUI();
   renderCalendarHeader();
   renderTimeLabels();
   renderCalendar();
@@ -2211,6 +2277,26 @@ async function loadAppData() {
   showToast(`Welcome, ${state.username}!`, 'success');
 }
 
+let lastEventsRefreshAt = 0;
+let syncLifecycleListenersBound = false;
+
+async function refreshEventsFromSupabase(force = false) {
+  if (!state.userId) return;
+  const now = Date.now();
+  if (!force && now - lastEventsRefreshAt < 1500) return;
+  lastEventsRefreshAt = now;
+
+  const { data, error } = await arctimeGetEvents(0, 6);
+  if (error || !data) return;
+
+  const localOnly = state.events.filter(e => e.id && e.id.endsWith('-sim-busy'));
+  state.events = [...data.map(mapDbEventToAppEvent), ...localOnly];
+  syncQuickBusyStatusUI();
+  renderCalendar();
+  updateSmartSuggestions();
+  renderSharedEventsWidget();
+}
+
 function setupRealtime() {
   // Unsubscribe existing
   if (state._eventsChannel) arctimeUnsubscribe(state._eventsChannel);
@@ -2218,16 +2304,25 @@ function setupRealtime() {
   if (state._messagesChannel) arctimeUnsubscribe(state._messagesChannel);
   
   // Subscribe to events changes
-  state._eventsChannel = arctimeSubscribeEvents('events', async (payload) => {
-    // Re-fetch events on any change
-    const { data } = await arctimeGetEvents(0, 6);
-    if (data) {
-      state.events = data.map(mapDbEventToAppEvent);
-      renderCalendar();
-      updateSmartSuggestions();
-      renderSharedEventsWidget();
-    }
+  state._eventsChannel = arctimeSubscribeEvents('events', async () => {
+    await refreshEventsFromSupabase(true);
   });
+
+  // Mobile browsers suspend WebSockets when backgrounded; re-fetch when returning to the app
+  if (!syncLifecycleListenersBound) {
+    syncLifecycleListenersBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshEventsFromSupabase();
+      }
+    });
+    window.addEventListener('focus', () => {
+      refreshEventsFromSupabase();
+    });
+    window.addEventListener('online', () => {
+      refreshEventsFromSupabase(true);
+    });
+  }
   
   // Subscribe to new friend requests
   if (state.userId) {
@@ -3643,8 +3738,20 @@ function updateMobileFabVisibility() {
   }
 }
 
+let mobileAdaptationInitialized = false;
+
 function setupMobileAdaptation() {
-  mobilePresenter = new MobilePresenter();
+  if (!mobilePresenter) {
+    mobilePresenter = new MobilePresenter();
+  }
+
+  if (mobileAdaptationInitialized) {
+    mobilePresenter.handleResize();
+    updateMobileActiveDay();
+    updateMobileFabVisibility();
+    return;
+  }
+  mobileAdaptationInitialized = true;
 
   const syncChatInputViewport = () => {
     const shouldResizeChat = document.body.classList.contains('is-mobile')
@@ -3680,8 +3787,9 @@ function setupMobileAdaptation() {
     updateMobileFabVisibility();
   });
   
-  // Initial run
+  // Initial run (must activate the current mobile day column so events render immediately)
   mobilePresenter.handleResize();
+  updateMobileActiveDay();
   updateMobileFabVisibility();
   
   // Bind click listener for mobile Floating Action Button
@@ -3712,6 +3820,7 @@ function setupMobileAdaptation() {
       // Toggle views
       if (tabName === 'calendar') {
         toggleViewMode('calendar');
+        refreshEventsFromSupabase();
       } else if (tabName === 'friends') {
         toggleViewMode('friends-hub');
       } else if (tabName === 'chats') {
