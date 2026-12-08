@@ -16,13 +16,6 @@ DECLARE
   clean_username TEXT;
   clean_display_name TEXT;
 BEGIN
-  -- Automatically confirm email addresses on signup without touching the
-  -- generated auth.users.confirmed_at column.
-  UPDATE auth.users
-  SET email_confirmed_at = now()
-  WHERE id = NEW.id
-    AND email_confirmed_at IS NULL;
-
   clean_username := NULLIF(
     lower(regexp_replace(trim(coalesce(NEW.raw_user_meta_data->>'username', '')), '^@+', '')),
     ''
@@ -45,6 +38,8 @@ BEGIN
       INSERT INTO public.profiles (id, username, display_name, avatar_url)
       VALUES (NEW.id, clean_username || '_' || substr(NEW.id::text, 1, 6), clean_display_name, default_avatar)
       ON CONFLICT (id) DO NOTHING;
+    WHEN OTHERS THEN
+      RAISE WARNING 'handle_new_user failed for %: %', NEW.id, SQLERRM;
   END;
 
   RETURN NEW;

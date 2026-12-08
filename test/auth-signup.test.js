@@ -47,13 +47,13 @@ async function loadSupabaseAuthHelpers() {
   return { context, calls, responses };
 }
 
-test('signup trigger scripts never update the generated confirmed_at column', async () => {
+test('signup trigger scripts never mutate auth.users and guard profile inserts', async () => {
   for (const filename of ['../migration.sql', '../create-profile-trigger.sql']) {
     const sql = await readFile(new URL(filename, import.meta.url), 'utf8');
+    assert.doesNotMatch(sql, /\bUPDATE\s+auth\.users\b/i, `${filename} must not update auth.users inside AFTER INSERT trigger`);
     assert.doesNotMatch(sql, /\bconfirmed_at\s*=/, `${filename} must not assign generated column confirmed_at`);
-    assert.match(sql, /SET\s+email_confirmed_at\s*=\s*now\(\)/);
-    assert.match(sql, /AND\s+email_confirmed_at\s+IS\s+NULL/);
     assert.match(sql, /WHEN\s+unique_violation\s+THEN/);
+    assert.match(sql, /WHEN\s+OTHERS\s+THEN/);
     assert.match(sql, /ON\s+CONFLICT\s*\(id\)\s*DO\s+NOTHING/);
     assert.match(sql, /DROP\s+TRIGGER\s+IF\s+EXISTS\s+on_auth_user_created\s+ON\s+auth\.users;/);
   }
