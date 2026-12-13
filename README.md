@@ -109,7 +109,7 @@ const SUPABASE_ANON_KEY = '<your-anon-key>';
 ```
 
 ### 2. Database Setup
-Run `migration.sql` once in the Supabase SQL Editor, followed by `chat-migration.sql` to enable the messaging feature. The chat migration is safe to rerun.
+Run `migration.sql` once in the Supabase SQL Editor, followed by `chat-migration.sql` for direct messaging, and `premium-migration.sql` for ArcTime Premium (£5/month subscriptions, Premium-only group chats, and blocked-time period schedules). All three migrations are safe to rerun.
 
 ### 3. Local Server
 Run a local web server from the project directory:
@@ -125,11 +125,10 @@ npx serve .
 Open `http://localhost:8000` in your web browser.
 
 ### 4. Running Unit Tests
-ArcTime features unit testing for its mobile presentation layers and gesture modules using Node's native test runner:
+ArcTime includes unit tests covering auth, calendar dates, chat, mobile presentation, shared events, and Premium rules using Node's native test runner:
 
 ```bash
-# Run all mobile presenter and gesture spec tests
-node test/mobile.test.js && node test/presenter.test.js && node test/chat-api.test.js
+node --test test/*.test.js
 ```
 
 ---
@@ -186,4 +185,38 @@ Here is a breakdown of all frontend features in ArcTime, how they behave, and ho
 ### 10. Friend Chats
 * **What it does**: Open the Chats destination on desktop or mobile, select an accepted friend, send messages, browse older history, and receive new messages live.
 * **Database Mapping**: Messages are stored in the `messages` table. RLS restricts reads and writes to accepted conversation participants; Supabase Realtime broadcasts inserts to the participants.
+
+### 11. ArcTime Premium (£5/month) — Group Chats & Blocked-Time Periods
+* **Dedicated Premium Tab**: Accessible from the top segmented bar on desktop and bottom nav bar on mobile (`Calendar | Friends | Chats | Premium | Slots | Settings`). Displays subscription status, renewal date, friend Premium counts, and an interactive £5/month checkout & management flow (currently running in **Preview Mode** and ready to switch to live **Stripe GBP** billing via `ARCTIME_BILLING_MODE` in `supabase.js`).
+* **Premium-to-Premium Group Chats**: Premium subscribers can create group chats in the Chats area and invite other active Premium friends (`group_chats`, `group_chat_members`, `group_messages`). Non-Premium friends cannot join, and expired subscriptions lock group chats behind a "Renew Premium" banner while preserving history.
+* **Blocked-Time Sub-Periods**: When blocking personal time (e.g. `School 8:25 AM – 3:25 PM`), Premium users can attach period breakdowns (e.g. `08:25–09:25 Maths`, `09:25–10:25 Physics`) stored in `event_periods`. Only other active Premium friends can view these periods (even on `Free/Busy` privacy, hidden only on `Private`).
+* **Stripe Edge Functions**: Ready-to-deploy Supabase Edge Functions live in `supabase/functions/` (`create-checkout-session`, `create-portal-session`, `stripe-webhook`) with step-by-step instructions in [docs/stripe-setup.md](./docs/stripe-setup.md).
+
+---
+
+## Resume Work Prompt (ArcTime Premium & Stripe Integration)
+
+Copy and paste the prompt below into a new session whenever you're ready to continue connecting live Stripe billing and finishing the Premium rollout:
+
+```text
+We are continuing work on ArcTime (/home/aarav/Projects/arctime, hosted at https://arc-y7b.github.io/arctime/, Supabase project ref: bszdmkydzzujvctgihqk).
+
+Current state already committed on main:
+1. Full ArcTime Premium (£5/month GBP) UI & logic is implemented and tested (49/49 tests passing via `node --test test/*.test.js`):
+   - Dedicated Premium tab on desktop & mobile (`index.html`, `app.js`, `style.css`, `mobile.js`, `premium.js`).
+   - Premium-to-Premium Group Chats (`group_chats`, `group_chat_members`, `group_messages`) inside the Chats area, with Renew Premium lock if expired (history preserved).
+   - Premium-to-Premium Blocked-Time Sub-Periods (`event_periods`, e.g. school subjects inside a blocked slot), visible to Premium friends even on Free/Busy privacy (hidden only on Private).
+   - Complete idempotent SQL migration in `premium-migration.sql` (including `subscriptions`, `stripe_webhook_events`, `profiles.premium_until` tamper protection, and strict RLS).
+   - Hardened Stripe Supabase Edge Functions in `supabase/functions/` (`create-checkout-session`, `create-portal-session`, `stripe-webhook` with signature verification, idempotency, and invoice.payment_succeeded/failed handling) + setup guide in `docs/stripe-setup.md`.
+   - Stripe MCP server (`https://mcp.stripe.com`) configured in `~/.gemini/config/mcp_config.json`.
+   - `ARCTIME_BILLING_MODE` in `supabase.js` is currently set to `'preview'` so we can test before live Stripe/bank payouts are connected.
+
+What we need to do next:
+1. Verify/apply `premium-migration.sql` in the Supabase SQL Editor (bszdmkydzzujvctgihqk) if not yet run, and test Preview Mode (upgrade, create a Premium group chat, add periods to a blocked time, test expiry/renewal).
+2. Confirm the Stripe MCP server (`https://mcp.stripe.com`) is authenticated and run `stripe_implementation_planner` for https://arc-y7b.github.io/arctime/ (Payments + Billing, £5/month GBP subscription) to review our existing Stripe Edge Functions against the generated plan.
+3. Update the Stripe Business Website URL in Stripe Dashboard from https://github.com/Arc-y7b to https://arc-y7b.github.io/arctime/.
+4. Create the £5.00/month GBP Product & Price in Stripe (test mode first, then live once bank payouts are set up), configure Supabase Edge Function secrets (`STRIPE_SECRET_KEY`, `STRIPE_PREMIUM_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`), deploy the 3 Edge Functions, and set up the Stripe Webhook + Customer Portal per `docs/stripe-setup.md`.
+5. When ready for live billing: switch `ARCTIME_BILLING_MODE` in `supabase.js` from `'preview'` to `'stripe'`, drop the 3 preview RPCs in Supabase, run end-to-end checkout/webhook/portal tests, and push to GitHub.
+```
+
 

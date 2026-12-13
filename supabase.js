@@ -5,6 +5,12 @@
 
 const SUPABASE_URL = 'https://bszdmkydzzujvctgihqk.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_Wyo_dz2gBAhc6Xg46R8qvg_UPRLIS73';
+// Switch to 'stripe' after deploying the Edge Functions in supabase/functions/ (see docs/stripe-setup.md)
+const ARCTIME_BILLING_MODE = 'preview';
+
+function arctimeGetBillingMode() {
+  return ARCTIME_BILLING_MODE;
+}
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
@@ -344,14 +350,29 @@ async function arctimeRemoveFriend(userId, friendId) {
 }
 
 async function arctimeGetFriends(userId) {
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from('friendships')
     .select(`
       user_id_1, user_id_2,
-      profile1:profiles!friendships_user_id_1_fkey(id, username, display_name, avatar_url),
-      profile2:profiles!friendships_user_id_2_fkey(id, username, display_name, avatar_url)
+      profile1:profiles!friendships_user_id_1_fkey(id, username, display_name, avatar_url, premium_until, privacy_level),
+      profile2:profiles!friendships_user_id_2_fkey(id, username, display_name, avatar_url, premium_until, privacy_level)
     `)
     .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`);
+
+  // Graceful fallback if premium-migration.sql hasn't been applied yet
+  if (error && /premium_until|privacy_level/i.test(error.message || '')) {
+    const fallback = await sb
+      .from('friendships')
+      .select(`
+        user_id_1, user_id_2,
+        profile1:profiles!friendships_user_id_1_fkey(id, username, display_name, avatar_url),
+        profile2:profiles!friendships_user_id_2_fkey(id, username, display_name, avatar_url)
+      `)
+      .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`);
+    data = fallback.data;
+    error = fallback.error;
+  }
+
   if (error) return { data: null, error };
 
   // Flatten into a list of friend profiles
@@ -398,6 +419,234 @@ async function arctimeSendMessage(senderId, recipientId, content) {
 }
 
 // ============================================================
+// PREMIUM SUBSCRIPTIONS (£5/month GBP — Preview & Stripe-ready)
+// ============================================================
+
+function isMissingPremiumSchemaError(error) {
+  const msg = error?.message || '';
+  return (
+    error?.code === '42P01' ||
+    error?.code === 'PGRST205' ||
+    error?.code === 'PGRST202' ||
+    /subscriptions|group_chats|group_messages|event_periods|activate_preview_premium/i.test(msg)
+  );
+}
+
+async function arctimeGetMySubscription(userId) {
+  const { data, error } = await sb
+    .from('subscriptions')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error && isMissingPremiumSchemaError(error)) {
+    return { data: null, error: null, schemaMissing: true };
+  }
+  return { data, error };
+}
+
+async function arctimeStartPremiumCheckout(returnUrl) {
+  if (ARCTIME_BILLING_MODE === 'stripe') {
+    const { data, error } = await sb.functions.invoke('create-checkout-session', {
+      body: { returnUrl: returnUrl || (window.location.origin + window.location.pathname) }
+    });
+    return { data, error, mode: 'stripe' };
+  }
+
+  const { data, error } = await sb.rpc('activate_preview_premium');
+  if (error && isMissingPremiumSchemaError(error)) {
+    return {
+      data: null,
+      error: new Error('Premium tables are not installed yet. Please run premium-migration.sql in your Supabase SQL Editor.'),
+      mode: 'preview'
+    };
+  }
+  return { data, error, mode: 'preview' };
+}
+
+async function arctimeCancelPremiumSubscription(returnUrl) {
+  if (ARCTIME_BILLING_MODE === 'stripe') {
+    const { data, error } = await sb.functions.invoke('create-portal-session', {
+      body: { returnUrl: returnUrl || (window.location.origin + window.location.pathname) }
+    });
+    return { data, error, mode: 'stripe' };
+  }
+
+  const { data, error } = await sb.rpc('cancel_preview_premium');
+  return { data, error, mode: 'preview' };
+}
+
+async function arctimeExpirePreviewPremium() {
+  const { data, error } = await sb.rpc('expire_preview_premium');
+  return { data, error };
+}
+
+// ============================================================
+// PREMIUM BLOCKED-TIME SUB-PERIODS
+// ============================================================
+
+async function arctimeGetEventPeriods(eventIds) {
+  if (!Array.isArray(eventIds) || eventIds.length === 0) {
+    return { data: [], error: null };
+  }
+  const { data, error } = await sb
+    .from('event_periods')
+    .select('id, event_id, user_id, title, start_time, end_time, sort_order')
+    .in('event_id', eventIds)
+    .order('sort_order')
+    .order('start_time');
+  if (error && isMissingPremiumSchemaError(error)) {
+    return { data: [], error: null, schemaMissing: true };
+  }
+  return { data: data || [], error };
+}
+
+async function arctimeReplaceEventPeriods(eventId, userId, periods) {
+  const { error: deleteError } = await sb
+    .from('event_periods')
+    .delete()
+    .eq('event_id', eventId);
+  if (deleteError) {
+    if (isMissingPremiumSchemaError(deleteError)) {
+      return {
+        data: null,
+        error: new Error('Premium period storage is not installed yet. Please run premium-migration.sql in your Supabase SQL Editor.')
+      };
+    }
+    return { data: null, error: deleteError };
+  }
+
+  if (!Array.isArray(periods) || periods.length === 0) {
+    return { data: [], error: null };
+  }
+
+  const rows = periods.map((p, idx) => ({
+    event_id: eventId,
+    user_id: userId,
+    title: p.title,
+    start_time: p.start_time,
+    end_time: p.end_time,
+    sort_order: p.sort_order ?? idx
+  }));
+
+  const { data, error } = await sb
+    .from('event_periods')
+    .insert(rows)
+    .select('id, event_id, user_id, title, start_time, end_time, sort_order');
+  return { data: data || [], error };
+}
+
+// ============================================================
+// PREMIUM GROUP CHATS (Premium-to-Premium only)
+// ============================================================
+
+async function arctimeGetGroupChats() {
+  const { data, error } = await sb
+    .from('group_chats')
+    .select(`
+      id, name, created_by, created_at,
+      members:group_chat_members(
+        user_id, role, joined_at,
+        profile:profiles(id, username, display_name, avatar_url, premium_until)
+      )
+    `)
+    .order('created_at', { ascending: false });
+  if (error && isMissingPremiumSchemaError(error)) {
+    return { data: [], error: null, schemaMissing: true };
+  }
+  return { data: data || [], error };
+}
+
+async function arctimeCreateGroupChat(name, creatorId, memberUserIds) {
+  const { data: group, error: groupError } = await sb
+    .from('group_chats')
+    .insert({ name: name.trim(), created_by: creatorId })
+    .select('id, name, created_by, created_at')
+    .single();
+  if (groupError) return { data: null, error: groupError };
+
+  // Insert creator as owner first so RLS allows adding Premium friends next
+  const { error: ownerError } = await sb
+    .from('group_chat_members')
+    .insert({ group_id: group.id, user_id: creatorId, role: 'owner' });
+  if (ownerError) return { data: null, error: ownerError };
+
+  const uniqueFriends = [...new Set((memberUserIds || []).filter(id => id && id !== creatorId))];
+  if (uniqueFriends.length > 0) {
+    const memberRows = uniqueFriends.map(uid => ({
+      group_id: group.id,
+      user_id: uid,
+      role: 'member'
+    }));
+    const { error: membersError } = await sb
+      .from('group_chat_members')
+      .insert(memberRows);
+    if (membersError) {
+      return {
+        data: group,
+        error: new Error('Group created, but one or more selected friends could not be added (all members must have active ArcTime Premium).')
+      };
+    }
+  }
+
+  return { data: group, error: null };
+}
+
+async function arctimeAddGroupChatMember(groupId, userId) {
+  const { data, error } = await sb
+    .from('group_chat_members')
+    .insert({ group_id: groupId, user_id: userId, role: 'member' })
+    .select('group_id, user_id, role')
+    .single();
+  return { data, error };
+}
+
+async function arctimeLeaveGroupChat(groupId, userId) {
+  const { error } = await sb
+    .from('group_chat_members')
+    .delete()
+    .eq('group_id', groupId)
+    .eq('user_id', userId);
+  return { error };
+}
+
+async function arctimeGetGroupMessages(groupId, offset = 0, limit = 50) {
+  const { data, error } = await sb
+    .from('group_messages')
+    .select('id, group_id, sender_id, content, created_at')
+    .eq('group_id', groupId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .range(offset, offset + limit - 1);
+  return { data: data ? data.reverse() : data, error };
+}
+
+async function arctimeGetRecentGroupMessages(groupIds, limit = 300) {
+  if (!Array.isArray(groupIds) || groupIds.length === 0) {
+    return { data: [], error: null };
+  }
+  const { data, error } = await sb
+    .from('group_messages')
+    .select('id, group_id, sender_id, content, created_at')
+    .in('group_id', groupIds)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (error && isMissingPremiumSchemaError(error)) {
+    return { data: [], error: null };
+  }
+  return { data: data || [], error };
+}
+
+async function arctimeSendGroupMessage(groupId, senderId, content) {
+  const { data, error } = await sb
+    .from('group_messages')
+    .insert({ group_id: groupId, sender_id: senderId, content })
+    .select('id, group_id, sender_id, content, created_at')
+    .single();
+  return { data, error };
+}
+
+// ============================================================
 // REALTIME SUBSCRIPTIONS
 // ============================================================
 
@@ -406,6 +655,10 @@ function arctimeSubscribeEvents(channelName, callback) {
     .channel(channelName)
     .on('postgres_changes',
       { event: '*', schema: 'public', table: 'events' },
+      (payload) => callback(payload)
+    )
+    .on('postgres_changes',
+      { event: '*', schema: 'public', table: 'event_periods' },
       (payload) => callback(payload)
     )
     .subscribe();
@@ -426,6 +679,26 @@ function arctimeSubscribeMessages(callback) {
     .channel('direct-messages')
     .on('postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'messages' },
+      (payload) => callback(payload)
+    )
+    .subscribe();
+}
+
+function arctimeSubscribeGroupMessages(callback) {
+  return sb
+    .channel('group-messages')
+    .on('postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'group_messages' },
+      (payload) => callback(payload)
+    )
+    .subscribe();
+}
+
+function arctimeSubscribeSubscription(userId, callback) {
+  return sb
+    .channel(`subscription-${userId}`)
+    .on('postgres_changes',
+      { event: '*', schema: 'public', table: 'subscriptions', filter: `user_id=eq.${userId}` },
       (payload) => callback(payload)
     )
     .subscribe();

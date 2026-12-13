@@ -1,0 +1,219 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import {
+  PREMIUM_PRICE_GBP_PENCE,
+  formatGbpPrice,
+  isSubscriptionActive,
+  isProfilePremium,
+  canViewEventPeriods,
+  partitionFriendsByPremium,
+  validateEventPeriods,
+  convertPeriodsToDisplay,
+  convertPeriodsToGmt,
+  findActivePeriod
+} from '../premium.js';
+import { MobileCalendarState } from '../mobile.js';
+
+test('Premium pricing and active subscription checks work as expected', () => {
+  const now = new Date('2026-12-13T12:00:00Z');
+  assert.equal(PREMIUM_PRICE_GBP_PENCE, 500);
+  assert.equal(formatGbpPrice(500), '£5');
+  assert.equal(formatGbpPrice(499), '£4.99');
+
+  assert.equal(
+    isSubscriptionActive({ status: 'active', current_period_end: '2027-01-13T12:00:00Z' }, now),
+    true
+  );
+  assert.equal(
+    isSubscriptionActive({ status: 'active', current_period_end: '2026-12-13T11:59:00Z' }, now),
+    false
+  );
+  assert.equal(
+    isSubscriptionActive({ status: 'expired', current_period_end: '2027-01-13T12:00:00Z' }, now),
+    false
+  );
+
+  assert.equal(isProfilePremium({ premium_until: '2027-01-13T12:00:00Z' }, now), true);
+  assert.equal(isProfilePremium({ premium_until: '2026-12-01T00:00:00Z' }, now), false);
+  assert.equal(isProfilePremium({ premium_until: null }, now), false);
+});
+
+test('canViewEventPeriods enforces strict Premium-to-Premium visibility and respects Private privacy', () => {
+  // Premium friend viewing Premium owner on Free/Busy -> allowed
+  assert.equal(
+    canViewEventPeriods({
+      viewerIsPremium: true,
+      ownerIsPremium: true,
+      isOwner: false,
+      ownerPrivacyLevel: 'freebusy'
+    }),
+    true
+  );
+
+  // Non-premium friend viewing Premium owner -> blocked
+  assert.equal(
+    canViewEventPeriods({
+      viewerIsPremium: false,
+      ownerIsPremium: true,
+      isOwner: false,
+      ownerPrivacyLevel: 'full'
+    }),
+    false
+  );
+
+  // Premium friend viewing non-premium (expired) owner -> blocked
+  assert.equal(
+    canViewEventPeriods({
+      viewerIsPremium: true,
+      ownerIsPremium: false,
+      isOwner: false,
+      ownerPrivacyLevel: 'full'
+    }),
+    false
+  );
+
+  // Premium friend viewing Premium owner set to Private -> blocked
+  assert.equal(
+    canViewEventPeriods({
+      viewerIsPremium: true,
+      ownerIsPremium: true,
+      isOwner: false,
+      ownerPrivacyLevel: 'private'
+    }),
+    false
+  );
+
+  // Premium owner viewing their own periods even on Private -> allowed
+  assert.equal(
+    canViewEventPeriods({
+      viewerIsPremium: true,
+      ownerIsPremium: true,
+      isOwner: true,
+      ownerPrivacyLevel: 'private'
+    }),
+    true
+  );
+});
+
+test('partitionFriendsByPremium separates eligible Premium friends from non-Premium friends', () => {
+  const now = new Date('2026-12-13T12:00:00Z');
+  const friends = [
+    { id: 'f1', username: 'alice', premium_until: '2027-01-13T12:00:00Z' },
+    { id: 'f2', username: 'bob', premium_until: null },
+    { id: 'f3', username: 'charlie', premium_until: '2026-11-01T00:00:00Z' }
+  ];
+
+  const { premiumFriends, nonPremiumFriends } = partitionFriendsByPremium(friends, now);
+  assert.deepEqual(premiumFriends.map(f => f.id), ['f1']);
+  assert.deepEqual(nonPremiumFriends.map(f => f.id), ['f2', 'f3']);
+});
+
+test('validateEventPeriods validates bounds, orders chronologically, and converts BST/GMT cleanly', () => {
+  const valid = validateEventPeriods(
+    [
+      { title: 'Physics', startTime: '09:25', endTime: '10:25' },
+      { title: 'Maths', startTime: '08:25', endTime: '09:25' }
+    ],
+    '08:25',
+    '15:25'
+  );
+  assert.equal(valid.valid, true);
+  assert.deepEqual(
+    valid.periods.map(p => `${p.title} ${p.startTime}-${p.endTime}`),
+    ['Maths 08:25-09:25', 'Physics 09:25-10:25']
+  );
+
+  const outOfBounds = validateEventPeriods(
+    [{ title: 'After School Club', startTime: '15:00', endTime: '16:30' }],
+    '08:25',
+    '15:25'
+  );
+  assert.equal(outOfBounds.valid, false);
+  assert.match(outOfBounds.errors[0], /must stay inside/);
+
+  const gmt = convertPeriodsToGmt(valid.periods, 'BST');
+  assert.deepEqual(gmt.map(p => `${p.start_time}-${p.end_time}`), ['07:25-08:25', '08:25-09:25']);
+
+  const backToBst = convertPeriodsToDisplay(gmt, 'BST');
+  assert.deepEqual(backToBst.map(p => `${p.startTime}-${p.endTime}`), ['08:25-09:25', '09:25-10:25']);
+
+  const active = findActivePeriod(backToBst, new Date(2026, 11, 13, 9, 45));
+  assert.equal(active?.title, 'Physics');
+});
+
+test('premium-migration.sql enforces server-side Premium-to-Premium RLS and protects premium_until', async () => {
+  const sql = await readFile(new URL('../premium-migration.sql', import.meta.url), 'utf8');
+
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.subscriptions/);
+  assert.match(sql, /price_gbp_pence INTEGER NOT NULL DEFAULT 500/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.protect_profile_premium_fields\(\)/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.is_user_premium\(target_user_id UUID\)/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.group_chats/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.group_chat_members/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.group_messages/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.event_periods/);
+
+  // Group chat member insert must enforce BOTH inviter AND invited member are Premium
+  assert.match(
+    sql,
+    /CREATE POLICY "group_chat_members_insert_premium_only"[\s\S]*public\.is_user_premium\(auth\.uid\(\)\)[\s\S]*public\.is_user_premium\(user_id\)/
+  );
+  // Event periods select must enforce BOTH viewer AND owner are Premium and privacy != private
+  assert.match(
+    sql,
+    /CREATE POLICY "event_periods_select_premium_only"[\s\S]*public\.is_user_premium\(auth\.uid\(\)\)[\s\S]*public\.is_user_premium\(user_id\)[\s\S]*<> 'private'/
+  );
+});
+
+test('supabase.js Premium checkout and period replacement helpers work in preview mode', async () => {
+  const calls = [];
+  const client = {
+    rpc(name) {
+      calls.push({ type: 'rpc', name });
+      return Promise.resolve({ data: { status: 'active', price_gbp_pence: 500 }, error: null });
+    },
+    from(table) {
+      const req = { type: 'from', table };
+      calls.push(req);
+      return {
+        delete() { req.action = 'delete'; return this; },
+        insert(rows) { req.action = 'insert'; req.rows = rows; return this; },
+        select(cols) { req.cols = cols; return this; },
+        eq(col, val) { req.eq = [col, val]; return Promise.resolve({ error: null }); },
+        then(resolve, reject) {
+          return Promise.resolve({ data: req.rows || [], error: null }).then(resolve, reject);
+        }
+      };
+    }
+  };
+
+  const window = {
+    location: { origin: 'https://arc-y7b.github.io', pathname: '/arctime/' },
+    supabase: { createClient: () => client }
+  };
+  const source = await readFile(new URL('../supabase.js', import.meta.url), 'utf8');
+  const context = { window };
+  runInNewContext(source, context);
+
+  assert.equal(context.arctimeGetBillingMode(), 'preview');
+  const checkoutRes = await context.arctimeStartPremiumCheckout();
+  assert.equal(checkoutRes.mode, 'preview');
+  assert.equal(checkoutRes.data.status, 'active');
+  assert.equal(calls[0].name, 'activate_preview_premium');
+
+  const periodsRes = await context.arctimeReplaceEventPeriods('ev-1', 'u-1', [
+    { title: 'Maths', start_time: '07:25', end_time: '08:25', sort_order: 0 }
+  ]);
+  assert.equal(periodsRes.error, null);
+  assert.equal(calls[1].action, 'delete');
+  assert.equal(calls[2].action, 'insert');
+  assert.equal(calls[2].rows[0].title, 'Maths');
+});
+
+test('MobileCalendarState accepts the dedicated premium tab', () => {
+  const mobileState = new MobileCalendarState(new Date(2026, 11, 13));
+  mobileState.switchTab('premium');
+  assert.equal(mobileState.activeTab, 'premium');
+});

@@ -25,7 +25,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Supabase JS SDK -->
   <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=3.14">
+  <link rel="stylesheet" href="style.css?v=3.15">
 </head>
 <body class="dark-mode">
   <div class="wallpaper-background-layer" id="wallpaperBgLayer"></div>
@@ -192,6 +192,9 @@
           </button>
           <button class="mode-btn" id="showChatsBtn" style="background: none; border: none; color: var(--text-secondary); padding: 6px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px; transition: all 0.2s;">
             <i data-lucide="messages-square" style="width: 14px; height: 14px;"></i> Chats
+          </button>
+          <button class="mode-btn premium-mode-btn" id="showPremiumBtn" style="background: none; border: none; color: #fbbf24; padding: 6px 14px; border-radius: 9px; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: all 0.2s;">
+            <i data-lucide="crown" style="width: 14px; height: 14px;"></i> Premium
           </button>
         </div>
 
@@ -379,22 +382,40 @@
           <div class="chat-conversations-header">
             <div>
               <h2>Chats</h2>
-              <p>Conversations with your friends</p>
+              <p>Direct messages &amp; Premium groups</p>
             </div>
-            <button type="button" class="chat-add-friend-btn" id="openFriendsFromChatsBtn" title="Add friends to chat" aria-label="Add friends to chat">
-              <i data-lucide="user-plus" aria-hidden="true"></i>
-              <span>Add friends</span>
-            </button>
+            <div class="chat-header-actions">
+              <button type="button" class="chat-new-group-btn" id="openCreateGroupBtn" title="New Premium group chat" aria-label="New Premium group chat">
+                <i data-lucide="crown" aria-hidden="true"></i>
+                <span>New Group</span>
+              </button>
+              <button type="button" class="chat-add-friend-btn" id="openFriendsFromChatsBtn" title="Add friends to chat" aria-label="Add friends to chat">
+                <i data-lucide="user-plus" aria-hidden="true"></i>
+                <span>Add friends</span>
+              </button>
+            </div>
           </div>
-          <div class="chat-friends-list" id="chatFriendsList" aria-label="Friend conversations">
-            <!-- Rendered from accepted friends -->
+          <div class="chat-friends-list" id="chatSidebarScroll" aria-label="Conversations">
+            <div class="chat-section-header">
+              <span><i data-lucide="crown" style="width: 12px; height: 12px; color: #fbbf24;"></i> Group Chats</span>
+              <span class="premium-pill-mini">PREMIUM</span>
+            </div>
+            <div id="chatGroupsList" aria-label="Group chat conversations">
+              <!-- Rendered from Premium group chats -->
+            </div>
+            <div class="chat-section-header" style="margin-top: 10px;">
+              <span>Direct Messages</span>
+            </div>
+            <div id="chatFriendsList" aria-label="Friend conversations">
+              <!-- Rendered from accepted friends -->
+            </div>
           </div>
         </aside>
         <div class="chat-conversation-view" id="chatConversationView">
           <div class="chat-empty-state" id="chatThreadEmpty">
             <div class="chat-empty-icon"><i data-lucide="message-circle" aria-hidden="true"></i></div>
             <h2>Your conversations</h2>
-            <p>Select a friend to see your message history or send a message.</p>
+            <p>Select a friend or a Premium group chat to view messages or start talking.</p>
           </div>
           <div class="chat-thread" id="chatThread" style="display: none;">
             <header class="chat-thread-header">
@@ -402,11 +423,31 @@
                 <i data-lucide="arrow-left" aria-hidden="true"></i>
               </button>
               <img class="chat-thread-avatar" id="chatThreadAvatar" alt="">
+              <div class="chat-thread-group-icon" id="chatThreadGroupIcon" style="display: none;">
+                <i data-lucide="users" aria-hidden="true"></i>
+              </div>
               <div class="chat-thread-friend">
                 <strong id="chatThreadName"></strong>
-                <span>Friend</span>
+                <span id="chatThreadSubtitle">Friend</span>
+              </div>
+              <div class="chat-group-actions" id="chatGroupActions" style="display: none;">
+                <button type="button" class="chat-group-action-btn" id="addGroupMemberBtn" title="Add Premium friend">
+                  <i data-lucide="user-plus" aria-hidden="true"></i>
+                  <span>Add</span>
+                </button>
+                <button type="button" class="chat-group-action-btn danger" id="leaveGroupBtn" title="Leave group chat">
+                  <i data-lucide="log-out" aria-hidden="true"></i>
+                </button>
               </div>
             </header>
+            <div class="chat-premium-lock-banner" id="chatPremiumLockBanner" style="display: none;">
+              <div class="chat-lock-icon"><i data-lucide="lock" aria-hidden="true"></i></div>
+              <h3>ArcTime Premium Required</h3>
+              <p>Renew your £5/month Premium subscription to read and send messages in this group chat. All your past messages are safely preserved.</p>
+              <button type="button" class="premium-cta-btn" id="chatRenewPremiumBtn">
+                <i data-lucide="crown" aria-hidden="true"></i> Renew Premium (£5/mo)
+              </button>
+            </div>
             <button type="button" class="chat-load-older-btn" id="loadOlderMessagesBtn" style="display: none;">
               Load older messages
             </button>
@@ -417,6 +458,79 @@
                 <i data-lucide="send" aria-hidden="true"></i>
               </button>
             </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ArcTime Premium Subscription Area (£5/month) -->
+      <section class="premium-wrapper" id="premiumWrapper" aria-label="ArcTime Premium Subscription" style="display: none;">
+        <div class="premium-container">
+          <div class="premium-hero-card">
+            <div class="premium-hero-left">
+              <div class="premium-eyebrow">
+                <i data-lucide="crown" aria-hidden="true"></i>
+                <span>ARCTIME PREMIUM</span>
+                <span class="premium-mode-badge" id="premiumBillingModeBadge">PREVIEW BILLING</span>
+              </div>
+              <h1>Unlock Group Chats &amp; Period Schedules</h1>
+              <p class="premium-hero-desc">
+                Share exactly what you're doing inside blocked times (like school subjects or work sessions) and build group chats exclusively with other ArcTime Premium friends.
+              </p>
+              <div class="premium-status-banner" id="premiumStatusBanner">
+                <!-- Dynamically rendered by JS -->
+              </div>
+            </div>
+            <div class="premium-price-card">
+              <div class="premium-price-tag">
+                <span class="premium-currency">£</span>
+                <span class="premium-amount">5</span>
+                <span class="premium-period">/ month</span>
+              </div>
+              <p class="premium-price-sub">Billed monthly in GBP · Cancel anytime</p>
+              <ul class="premium-checklist">
+                <li><i data-lucide="check" aria-hidden="true"></i> Create &amp; chat in Premium Group Chats</li>
+                <li><i data-lucide="check" aria-hidden="true"></i> Add periods/subjects inside blocked times</li>
+                <li><i data-lucide="check" aria-hidden="true"></i> See Premium friends' live period timetables</li>
+                <li><i data-lucide="check" aria-hidden="true"></i> Premium crown badge across ArcTime</li>
+              </ul>
+              <div class="premium-price-actions" id="premiumPriceActions">
+                <button type="button" class="premium-cta-btn full-width" id="openPremiumCheckoutBtn">
+                  <i data-lucide="crown" aria-hidden="true"></i> Upgrade to Premium — £5/mo
+                </button>
+              </div>
+              <div class="premium-manage-actions" id="premiumManageActions" style="display: none;">
+                <button type="button" class="btn btn-secondary" id="cancelPremiumBtn" style="width: 100%;">
+                  Cancel at Period End
+                </button>
+                <button type="button" class="btn btn-secondary" id="simulateExpirePremiumBtn" style="width: 100%; font-size: 12px; opacity: 0.85;">
+                  Preview: Simulate Expired State
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="premium-features-grid">
+            <article class="premium-feature-card">
+              <div class="premium-feature-icon gold"><i data-lucide="users" aria-hidden="true"></i></div>
+              <h3>Premium-Only Group Chats</h3>
+              <p>Create group chats inside the Chats area and invite your Premium friends. Non-premium accounts can't join or read group chats, keeping groups exclusive to subscribers.</p>
+              <button type="button" class="premium-feature-link" id="premiumGoToChatsBtn">
+                Open Chats <i data-lucide="arrow-right" aria-hidden="true"></i>
+              </button>
+            </article>
+            <article class="premium-feature-card">
+              <div class="premium-feature-icon blue"><i data-lucide="book-open" aria-hidden="true"></i></div>
+              <h3>Blocked-Time Period Breakdown</h3>
+              <p>Blocking out School (8:25 AM – 3:25 PM)? Add each period inside (e.g. Maths, Physics, Computer Science). Only other Premium friends can view your subject schedule — regular friends just see Busy.</p>
+              <button type="button" class="premium-feature-link" id="premiumGoToCalendarBtn">
+                Block a Time <i data-lucide="arrow-right" aria-hidden="true"></i>
+              </button>
+            </article>
+            <article class="premium-feature-card">
+              <div class="premium-feature-icon green"><i data-lucide="shield-check" aria-hidden="true"></i></div>
+              <h3>Stripe-Ready Architecture</h3>
+              <p id="premiumFriendsSummaryText">See which of your friends already have Premium. Ready to switch from Preview Mode to real £5/mo Stripe card billing as soon as your bank account is connected.</p>
+            </article>
           </div>
         </div>
       </section>
@@ -554,6 +668,31 @@
           </div>
         </div>
 
+        <div class="form-group" id="eventPeriodsGroup">
+          <div class="periods-header-row">
+            <label style="display: flex; align-items: center; gap: 6px; margin: 0;">
+              <i data-lucide="crown" style="width: 14px; height: 14px; color: #fbbf24;"></i>
+              <span>Periods Inside This Time</span>
+              <span class="premium-pill-mini">PREMIUM</span>
+            </label>
+            <button type="button" class="add-period-btn" id="addPeriodRowBtn" style="display: none;">
+              <i data-lucide="plus" style="width: 13px; height: 13px;"></i> Add Period
+            </button>
+          </div>
+          <p class="periods-help-text" id="periodsHelpText">
+            Break this blocked slot into periods (e.g. Maths, Physics). Visible only to other Premium friends.
+          </p>
+          <div id="eventPeriodsEditor" class="periods-editor-list" style="display: none;">
+            <!-- Dynamic period rows -->
+          </div>
+          <div id="eventPeriodsLockedBanner" class="periods-locked-banner" style="display: none;">
+            <span>Show what you're doing during blocked times (like school subjects) to other Premium friends.</span>
+            <button type="button" class="periods-upgrade-link" id="bookingUpgradePremiumBtn">
+              <i data-lucide="crown" style="width: 12px; height: 12px;"></i> Unlock (£5/mo)
+            </button>
+          </div>
+        </div>
+
         <div class="form-group">
           <label for="eventNotes">Notes</label>
           <textarea id="eventNotes" placeholder="Add location, link, or details..." class="form-input form-textarea" rows="2"></textarea>
@@ -656,6 +795,13 @@
             <span>Monday, 10:00 AM - 11:00 AM</span>
           </p>
           <p id="eventActionNotesText" style="font-size: 12px; color: var(--text-muted); margin: 4px 0 0 0; font-style: italic; border-top: 1px dashed var(--border-light); padding-top: 8px; display: none;"></p>
+          <div id="eventActionPeriodsSection" class="event-action-periods" style="display: none;">
+            <div class="event-action-periods-header">
+              <span><i data-lucide="crown" style="width: 12px; height: 12px; color: #fbbf24;"></i> Period Schedule</span>
+              <span class="premium-pill-mini">PREMIUM</span>
+            </div>
+            <div id="eventActionPeriodsList" class="event-action-periods-list"></div>
+          </div>
         </div>
         
         <div class="modal-actions" style="display: flex; flex-direction: column; gap: 10px; width: 100%;">
@@ -842,6 +988,101 @@
     <i data-lucide="plus"></i>
   </button>
 
+  <!-- ArcTime Premium £5/month Checkout Modal -->
+  <div class="modal-backdrop" id="premiumCheckoutModal" style="z-index: 130;">
+    <div class="modal-card mini-modal">
+      <div class="modal-header">
+        <h3 style="display: flex; align-items: center; gap: 8px;">
+          <i data-lucide="crown" style="width: 18px; height: 18px; color: #fbbf24;"></i>
+          ArcTime Premium Checkout
+        </h3>
+        <button class="close-modal-btn" id="closePremiumCheckoutBtn">&times;</button>
+      </div>
+      <form id="premiumCheckoutForm" class="modal-form" style="padding: 20px 24px; display: flex; flex-direction: column; gap: 14px;">
+        <div class="checkout-summary-box">
+          <div class="checkout-summary-row">
+            <span>ArcTime Premium (Monthly)</span>
+            <strong>£5.00 / mo</strong>
+          </div>
+          <div class="checkout-summary-row sub">
+            <span>Includes Group Chats &amp; Blocked-Time Periods</span>
+            <span>GBP</span>
+          </div>
+        </div>
+
+        <div class="checkout-preview-notice" id="checkoutPreviewNotice">
+          <i data-lucide="info" style="width: 15px; height: 15px; flex-shrink: 0;"></i>
+          <span><strong>Preview Mode:</strong> No real card is charged yet. Once you connect Stripe &amp; your bank account, this button automatically opens live Stripe Checkout for £5/month.</span>
+        </div>
+
+        <div class="form-group">
+          <label for="checkoutCardName">Name on Card (Preview)</label>
+          <input type="text" id="checkoutCardName" class="form-input" placeholder="Aarav" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="checkoutCardNumber">Test Card Preview</label>
+          <input type="text" id="checkoutCardNumber" class="form-input" value="•••• •••• •••• 4242 (Preview — not charged)" readonly>
+        </div>
+
+        <div class="modal-actions" style="display: flex; gap: 10px;">
+          <button type="button" class="btn btn-secondary" id="cancelPremiumCheckoutBtn" style="flex: 1;">Cancel</button>
+          <button type="submit" class="premium-cta-btn" id="confirmPremiumCheckoutBtn" style="flex: 2; justify-content: center;">
+            <i data-lucide="crown" style="width: 15px; height: 15px;"></i> Activate Premium (£5/mo)
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Premium Group Chat Modal -->
+  <div class="modal-backdrop" id="createGroupChatModal" style="z-index: 130;">
+    <div class="modal-card mini-modal">
+      <div class="modal-header">
+        <h3 style="display: flex; align-items: center; gap: 8px;">
+          <i data-lucide="crown" style="width: 18px; height: 18px; color: #fbbf24;"></i>
+          New Premium Group Chat
+        </h3>
+        <button class="close-modal-btn" id="closeCreateGroupModalBtn">&times;</button>
+      </div>
+      <form id="createGroupChatForm" class="modal-form" style="padding: 20px 24px; display: flex; flex-direction: column; gap: 14px;">
+        <div class="form-group">
+          <label for="groupChatNameInput">Group Name</label>
+          <input type="text" id="groupChatNameInput" class="form-input" placeholder="e.g. Sixth Form Study Squad" maxlength="80" required>
+        </div>
+        <div class="form-group">
+          <label>Select Premium Friends</label>
+          <p style="font-size: 11px; color: var(--text-muted); margin: 0 0 6px 0;">Only friends with active ArcTime Premium can join group chats.</p>
+          <div id="createGroupMembersList" class="group-member-picker">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+        <div class="modal-actions" style="display: flex; gap: 10px;">
+          <button type="button" class="btn btn-secondary" id="cancelCreateGroupBtn" style="flex: 1;">Cancel</button>
+          <button type="submit" class="premium-cta-btn" id="submitCreateGroupBtn" style="flex: 2; justify-content: center;">
+            Create Group Chat
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Member to Existing Group Chat Modal -->
+  <div class="modal-backdrop" id="addGroupMemberModal" style="z-index: 130;">
+    <div class="modal-card mini-modal">
+      <div class="modal-header">
+        <h3>Add Premium Friend</h3>
+        <button class="close-modal-btn" id="closeAddGroupMemberBtn">&times;</button>
+      </div>
+      <div class="modal-form" style="padding: 20px 24px; display: flex; flex-direction: column; gap: 14px;">
+        <p style="font-size: 12px; color: var(--text-secondary); margin: 0;">Only accepted friends with active ArcTime Premium can be added.</p>
+        <div id="addGroupMemberList" class="group-member-picker"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="cancelAddGroupMemberBtn" style="width: 100%;">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Mobile Bottom Tab Navigation -->
   <div class="mobile-nav-bar" id="mobileNavBar">
     <button class="mobile-nav-btn active" id="mobileTabCalendar" data-tab="calendar">
@@ -857,9 +1098,13 @@
       <i data-lucide="messages-square"></i>
       <span>Chats</span>
     </button>
+    <button class="mobile-nav-btn premium-mobile-tab" id="mobileTabPremium" data-tab="premium">
+      <i data-lucide="crown"></i>
+      <span>Premium</span>
+    </button>
     <button class="mobile-nav-btn" id="mobileTabSuggestions" data-tab="suggestions">
       <i data-lucide="sparkles"></i>
-      <span>Suggestions</span>
+      <span>Slots</span>
     </button>
     <button class="mobile-nav-btn" id="mobileTabSettings" data-tab="settings">
       <i data-lucide="settings"></i>
@@ -867,7 +1112,7 @@
     </button>
   </div>
 
-  <script src="supabase.js?v=3.5"></script>
-  <script type="module" src="app.js?v=3.13"></script>
+  <script src="supabase.js?v=3.6"></script>
+  <script type="module" src="app.js?v=3.14"></script>
 </body>
 </html>

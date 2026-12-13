@@ -23,7 +23,7 @@ export class MobileCalendarState {
     this.activeTab = 'calendar';
     this.activeDayIndex = (currentDate.getDay() + 6) % 7;
     this.isBottomSheetOpen = false;
-    this.validTabs = ['calendar', 'friends', 'chats', 'suggestions', 'settings'];
+    this.validTabs = ['calendar', 'friends', 'chats', 'premium', 'suggestions', 'settings'];
   }
 
   switchTab(tabName) {
@@ -82,6 +82,7 @@ export class MobilePresenter {
       calendar: { containerId: 'calendarWrapper', buttonId: 'mobileTabCalendar' },
       friends: { containerId: 'friendsWrapper', buttonId: 'mobileTabFriends' },
       chats: { containerId: 'chatsWrapper', buttonId: 'mobileTabChats' },
+      premium: { containerId: 'premiumWrapper', buttonId: 'mobileTabPremium' },
       suggestions: { containerId: 'suggestionsWrapper', buttonId: 'mobileTabSuggestions' },
       settings: { containerId: 'settingsWrapper', buttonId: 'mobileTabSettings' }
     };
@@ -98,7 +99,7 @@ export class MobilePresenter {
     if (isMobileMode) {
       this.switchTab(this.state.activeTab);
     } else {
-      const desktopTab = ['friends', 'chats'].includes(this.state.activeTab)
+      const desktopTab = ['friends', 'chats', 'premium'].includes(this.state.activeTab)
         ? this.state.activeTab
         : 'calendar';
 
@@ -146,7 +147,7 @@ export class MobilePresenter {
       
       if (name === tabName) {
         if (container) {
-          if (name === 'calendar' || name === 'friends' || name === 'chats' || name === 'suggestions') {
+          if (name === 'calendar' || name === 'friends' || name === 'chats' || name === 'premium' || name === 'suggestions') {
             container.style.display = 'flex';
           } else {
             container.style.display = 'block';

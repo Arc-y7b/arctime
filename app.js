@@ -1,4 +1,4 @@
-import { ViewportBoundary, MobileCalendarState, SwipeGestureDetector, isPastDay, MobilePresenter } from './mobile.js?v=3.2';
+import { ViewportBoundary, MobileCalendarState, SwipeGestureDetector, isPastDay, MobilePresenter } from './mobile.js?v=3.3';
 import { readCalendarState, createCalendarUrl } from './calendar-url.js';
 import { appendChatMessageContent } from './chat-links.js';
 import {
@@ -11,6 +11,17 @@ import {
   displayDateTimeToGmt,
   isDateTimeInPast
 } from './event-dates.js?v=1.0';
+import {
+  formatGbpPrice,
+  isSubscriptionActive,
+  isProfilePremium,
+  canViewEventPeriods,
+  partitionFriendsByPremium,
+  validateEventPeriods,
+  convertPeriodsToDisplay,
+  convertPeriodsToGmt,
+  findActivePeriod
+} from './premium.js?v=1.0';
 
 /**
  * ARCTIME CLIENT ENGINE
@@ -67,12 +78,83 @@ const state = {
   _eventsChannel: null,
   _requestsChannel: null,
   _messagesChannel: null,
+  _groupMessagesChannel: null,
+  _subscriptionChannel: null,
   chatPreviews: {},
+  groupChatPreviews: {},
+  activeChatType: null, // 'dm' | 'group' | null
   activeChatFriendId: null,
+  activeChatGroupId: null,
+  groupChats: [],
   chatMessages: [],
   chatMessagesOffset: 0,
-  chatHasMoreMessages: false
+  chatHasMoreMessages: false,
+
+  // ArcTime Premium (£5/month)
+  subscription: null,
+  isPremium: false,
+  premiumSchemaMissing: false
 };
+
+function isCurrentUserPremium() {
+  return Boolean(state.isPremium || isSubscriptionActive(state.subscription));
+}
+
+function getEventOwnerMeta(event) {
+  if (!event) return { isOwner: false, ownerIsPremium: false, ownerPrivacyLevel: 'freebusy' };
+  const isOwner = event.owner === 'user' || (event.userId && event.userId === state.userId);
+  if (isOwner) {
+    return {
+      isOwner: true,
+      ownerIsPremium: isCurrentUserPremium(),
+      ownerPrivacyLevel: state.privacyLevel || 'freebusy'
+    };
+  }
+  const friend = state.friends[event.userId || event.owner];
+  return {
+    isOwner: false,
+    ownerIsPremium: Boolean(friend?.isPremium),
+    ownerPrivacyLevel: friend?.privacyLevel || 'freebusy'
+  };
+}
+
+function getVisibleDisplayPeriodsForEvent(event) {
+  if (!event || !Array.isArray(event.periods) || event.periods.length === 0) return [];
+  const { isOwner, ownerIsPremium, ownerPrivacyLevel } = getEventOwnerMeta(event);
+  if (!canViewEventPeriods({
+    viewerIsPremium: isCurrentUserPremium(),
+    ownerIsPremium,
+    isOwner,
+    ownerPrivacyLevel
+  })) {
+    return [];
+  }
+  return convertPeriodsToDisplay(event.periods, state.timezone);
+}
+
+async function attachPeriodsToEvents(appEvents) {
+  if (!Array.isArray(appEvents) || appEvents.length === 0) return appEvents || [];
+  if (!isCurrentUserPremium()) {
+    return appEvents.map(ev => ({ ...ev, periods: [] }));
+  }
+
+  const eventIds = appEvents.filter(ev => ev && ev.id && !String(ev.id).endsWith('-sim-busy')).map(ev => ev.id);
+  const { data: periods, error } = await arctimeGetEventPeriods(eventIds);
+  if (error || !periods) {
+    return appEvents.map(ev => ({ ...ev, periods: ev.periods || [] }));
+  }
+
+  const byEvent = {};
+  periods.forEach(p => {
+    if (!byEvent[p.event_id]) byEvent[p.event_id] = [];
+    byEvent[p.event_id].push(p);
+  });
+
+  return appEvents.map(ev => ({
+    ...ev,
+    periods: byEvent[ev.id] || []
+  }));
+}
 
 // -------------------------------------------------------------
 // 2. HELPER UTILITIES
@@ -115,6 +197,7 @@ function mapDbEventToAppEvent(dbEvent) {
     attendees: Array.isArray(dbEvent.event_attendees)
       ? dbEvent.event_attendees.map(a => a.user_id)
       : [],
+    periods: Array.isArray(dbEvent.event_periods) ? dbEvent.event_periods : [],
     createdAt: dbEvent.created_at
   };
 }
@@ -472,14 +555,21 @@ const userProfileAvatar = document.getElementById('userProfileAvatar');
 const showCalendarBtn = document.getElementById('showCalendarBtn');
 const showFriendsHubBtn = document.getElementById('showFriendsHubBtn');
 const showChatsBtn = document.getElementById('showChatsBtn');
+const showPremiumBtn = document.getElementById('showPremiumBtn');
 const calendarWrapper = document.getElementById('calendarWrapper');
 const friendsHubWrapper = document.getElementById('friendsWrapper');
 const chatsWrapper = document.getElementById('chatsWrapper');
+const premiumWrapper = document.getElementById('premiumWrapper');
 const chatFriendsList = document.getElementById('chatFriendsList');
+const chatGroupsList = document.getElementById('chatGroupsList');
 const chatThreadEmpty = document.getElementById('chatThreadEmpty');
 const chatThread = document.getElementById('chatThread');
 const chatMessagesList = document.getElementById('chatMessagesList');
 const chatThreadAvatar = document.getElementById('chatThreadAvatar');
+const chatThreadGroupIcon = document.getElementById('chatThreadGroupIcon');
+const chatThreadSubtitle = document.getElementById('chatThreadSubtitle');
+const chatGroupActions = document.getElementById('chatGroupActions');
+const chatPremiumLockBanner = document.getElementById('chatPremiumLockBanner');
 const chatThreadName = document.getElementById('chatThreadName');
 const chatBackBtn = document.getElementById('chatBackBtn');
 const chatMessageForm = document.getElementById('chatMessageForm');
@@ -557,7 +647,7 @@ function renderFriendsSidebar() {
           <span class="friend-color-indicator" style="background-color: ${friend.color}"></span>
         </div>
         <div class="friend-info">
-          <span class="friend-name">${friend.name}</span>
+          <span class="friend-name">${friend.name}${friend.isPremium ? '<span class="premium-crown-badge" title="ArcTime Premium"><i data-lucide="crown" style="width: 12px; height: 12px;"></i></span>' : ''}</span>
           <span class="friend-status">${friend.status}</span>
         </div>
       </div>
@@ -905,11 +995,45 @@ function renderWeekView() {
         }
       }
 
+      const visiblePeriods = getVisibleDisplayPeriodsForEvent(event);
+      const todayKeyForLive = formatDateKey(new Date());
+      const activeLivePeriod = event.displayDate === todayKeyForLive ? findActivePeriod(visiblePeriods) : null;
+
       eventCard.innerHTML = `
         <span class="event-title">${displayTitle}</span>
         <span class="event-time">${minutesToTwelveHourStr(startMin)} - ${minutesToTwelveHourStr(endMin)}</span>
         <span class="event-owner" style="color: ${primaryColor}">${ownerName}</span>
       `;
+
+      if (visiblePeriods.length > 0 && height >= 75) {
+        const periodsBox = document.createElement('div');
+        periodsBox.className = 'event-card-periods';
+        const maxInline = Math.max(1, Math.min(visiblePeriods.length, Math.floor((height - 52) / 22)));
+        visiblePeriods.slice(0, maxInline).forEach((period) => {
+          const row = document.createElement('div');
+          const isLive = activeLivePeriod && activeLivePeriod.id === period.id && activeLivePeriod.startTime === period.startTime;
+          row.className = `event-card-period-row${isLive ? ' is-live' : ''}`;
+
+          const labelSpan = document.createElement('span');
+          labelSpan.textContent = period.title;
+
+          const timeSpan = document.createElement('span');
+          timeSpan.className = 'event-card-period-time';
+          timeSpan.textContent = minutesToTwelveHourStr(timeToMinutes(period.startTime));
+
+          row.append(labelSpan, timeSpan);
+          periodsBox.appendChild(row);
+        });
+
+        if (visiblePeriods.length > maxInline) {
+          const moreRow = document.createElement('div');
+          moreRow.className = 'event-card-period-row';
+          moreRow.textContent = `+${visiblePeriods.length - maxInline} more period${visiblePeriods.length - maxInline === 1 ? '' : 's'}`;
+          periodsBox.appendChild(moreRow);
+        }
+
+        eventCard.appendChild(periodsBox);
+      }
       
       // Hover event detailing
       eventCard.title = hoverTitle;
@@ -1367,6 +1491,62 @@ function openEventActionModal(event, ownerName, displayTitle, displayDayName, st
       notesText.style.display = 'none';
     }
   }
+
+  // Render Premium Blocked-Time Period Schedule (Premium-to-Premium only)
+  const periodsSection = document.getElementById('eventActionPeriodsSection');
+  const periodsList = document.getElementById('eventActionPeriodsList');
+  if (periodsSection && periodsList) {
+    periodsList.replaceChildren();
+    const visiblePeriods = getVisibleDisplayPeriodsForEvent(event);
+    const eventDisplay = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
+    const isTodayEvent = eventDisplay.eventDate === formatDateKey(new Date());
+    const livePeriod = isTodayEvent ? findActivePeriod(visiblePeriods) : null;
+
+    if (visiblePeriods.length > 0) {
+      periodsSection.style.display = 'flex';
+      visiblePeriods.forEach((period) => {
+        const item = document.createElement('div');
+        const isLive = livePeriod && livePeriod.startTime === period.startTime && livePeriod.title === period.title;
+        item.className = `event-action-period-item${isLive ? ' is-live' : ''}`;
+
+        const left = document.createElement('div');
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = period.title;
+        left.appendChild(titleEl);
+        if (isLive) {
+          const liveBadge = document.createElement('span');
+          liveBadge.className = 'event-action-period-live-pill';
+          liveBadge.textContent = 'NOW';
+          left.appendChild(liveBadge);
+        }
+
+        const timeEl = document.createElement('span');
+        timeEl.style.color = 'var(--text-secondary)';
+        timeEl.style.fontSize = '11px';
+        timeEl.textContent = `${minutesToTwelveHourStr(timeToMinutes(period.startTime))} – ${minutesToTwelveHourStr(timeToMinutes(period.endTime))}`;
+
+        item.append(left, timeEl);
+        periodsList.appendChild(item);
+      });
+    } else if (event.owner === 'user' && !isCurrentUserPremium() && state.subscription) {
+      periodsSection.style.display = 'flex';
+      const lockedNote = document.createElement('div');
+      lockedNote.className = 'periods-locked-banner';
+      lockedNote.innerHTML = '<span>Renew ArcTime Premium (£5/mo) to view &amp; edit saved period schedules.</span>';
+      const renewBtn = document.createElement('button');
+      renewBtn.type = 'button';
+      renewBtn.className = 'periods-upgrade-link';
+      renewBtn.textContent = 'Renew';
+      renewBtn.addEventListener('click', () => {
+        closeEventActionModal();
+        openPremiumView();
+      });
+      lockedNote.appendChild(renewBtn);
+      periodsList.appendChild(lockedNote);
+    } else {
+      periodsSection.style.display = 'none';
+    }
+  }
   
   // Set up button visibilities & handlers
   if (event.owner === 'user') {
@@ -1482,6 +1662,92 @@ function closePasteActionModal() {
   pasteActionModal.classList.remove('open');
 }
 
+function addPeriodEditorRow(initial = {}) {
+  const editor = document.getElementById('eventPeriodsEditor');
+  if (!editor) return;
+
+  const fallbackStart = document.getElementById('eventStartTime')?.value || '09:00';
+  const durationVal = parseInt(document.getElementById('eventDuration')?.value || '60', 10);
+  const lastRowEnd = editor.lastElementChild?.querySelector('input[data-field="endTime"]')?.value;
+  const startVal = initial.startTime || lastRowEnd || fallbackStart;
+  const startMins = timeToMinutes(startVal);
+  const parentEndMins = Math.min(1440, timeToMinutes(fallbackStart) + (Number.isFinite(durationVal) ? durationVal : 60));
+  const defaultEndMins = Math.min(parentEndMins, startMins + 60);
+  const endVal = initial.endTime || minutesToTimeStr(defaultEndMins > startMins ? defaultEndMins : Math.min(1440, startMins + 30));
+
+  const row = document.createElement('div');
+  row.className = 'period-editor-row';
+
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.dataset.field = 'title';
+  titleInput.placeholder = 'Subject / period (e.g. Maths)';
+  titleInput.maxLength = 100;
+  titleInput.value = initial.title || '';
+
+  const startInput = document.createElement('input');
+  startInput.type = 'time';
+  startInput.dataset.field = 'startTime';
+  startInput.value = startVal;
+
+  const endInput = document.createElement('input');
+  endInput.type = 'time';
+  endInput.dataset.field = 'endTime';
+  endInput.value = endVal;
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'period-remove-btn';
+  removeBtn.title = 'Remove period';
+  removeBtn.textContent = '×';
+  removeBtn.addEventListener('click', () => row.remove());
+
+  row.append(titleInput, startInput, endInput, removeBtn);
+  editor.appendChild(row);
+}
+
+function collectPeriodEditorRows() {
+  const editor = document.getElementById('eventPeriodsEditor');
+  if (!editor) return [];
+  const rows = [];
+  editor.querySelectorAll('.period-editor-row').forEach((row) => {
+    const title = row.querySelector('input[data-field="title"]')?.value?.trim() || '';
+    const startTime = row.querySelector('input[data-field="startTime"]')?.value || '';
+    const endTime = row.querySelector('input[data-field="endTime"]')?.value || '';
+    if (!title && !startTime && !endTime) return;
+    rows.push({ title, startTime, endTime });
+  });
+  return rows;
+}
+
+function renderBookingPeriodsSection(eventType, existingPeriods = []) {
+  const group = document.getElementById('eventPeriodsGroup');
+  const addBtn = document.getElementById('addPeriodRowBtn');
+  const editor = document.getElementById('eventPeriodsEditor');
+  const locked = document.getElementById('eventPeriodsLockedBanner');
+  if (!group || !addBtn || !editor || !locked) return;
+
+  if (eventType !== 'personal') {
+    group.style.display = 'none';
+    return;
+  }
+
+  group.style.display = 'flex';
+  editor.replaceChildren();
+
+  if (isCurrentUserPremium()) {
+    addBtn.style.display = 'inline-flex';
+    editor.style.display = 'flex';
+    locked.style.display = 'none';
+    const displayPeriods = convertPeriodsToDisplay(existingPeriods, state.timezone);
+    displayPeriods.forEach((p) => addPeriodEditorRow(p));
+  } else {
+    addBtn.style.display = 'none';
+    editor.style.display = 'none';
+    locked.style.display = 'flex';
+  }
+}
+
 function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00', editingEvent = null, targetDateKey = null) {
   state.editingEventId = editingEvent ? editingEvent.id : null;
   
@@ -1551,6 +1817,8 @@ function openBookingModal(dayIndex, startTimeStr = '12:00', endTimeStr = '13:00'
   if (diff < 0) diff += 1440;
   
   document.getElementById('eventDuration').value = diff > 0 ? diff.toString() : '60';
+  const activeTypeValue = document.querySelector('input[name="eventType"]:checked')?.value || 'personal';
+  renderBookingPeriodsSection(activeTypeValue, editingEvent?.periods || []);
   
   // Populate checkbox list inside the booking modal
   modalFriendsCheckboxContainer.innerHTML = '';
@@ -1628,6 +1896,23 @@ bookingForm.addEventListener('submit', async (e) => {
     showToast('Activity must finish before midnight!', 'info');
     return;
   }
+
+  // Validate Premium blocked-time periods (in display timezone) before saving
+  let validatedGmtPeriods = null;
+  if (eventType === 'personal' && isCurrentUserPremium()) {
+    const rawPeriods = collectPeriodEditorRows();
+    const displayEndTime = minutesToTimeStr(Math.min(1440, timeToMinutes(startTimeStr) + duration));
+    if (rawPeriods.length > 0) {
+      const check = validateEventPeriods(rawPeriods, startTimeStr, displayEndTime);
+      if (!check.valid) {
+        showToast(check.errors[0], 'info');
+        return;
+      }
+      validatedGmtPeriods = convertPeriodsToGmt(check.periods, state.timezone);
+    } else {
+      validatedGmtPeriods = [];
+    }
+  }
   
   // EDIT: update existing event (pinned strictly to the single chosen date)
   if (state.editingEventId) {
@@ -1645,6 +1930,13 @@ bookingForm.addEventListener('submit', async (e) => {
     if (updateError) {
       showToast('Failed to update event: ' + updateError.message, 'info');
       return;
+    }
+
+    if (validatedGmtPeriods !== null) {
+      const { error: periodsErr } = await arctimeReplaceEventPeriods(state.editingEventId, state.userId, validatedGmtPeriods);
+      if (periodsErr) {
+        showToast('Event updated, but periods failed to save: ' + periodsErr.message, 'info');
+      }
     }
     
     await saveEventsToStorage();
@@ -1680,6 +1972,14 @@ bookingForm.addEventListener('submit', async (e) => {
     if (attendeeError) {
       console.error('Failed to add attendees in Supabase:', attendeeError);
       showToast('Warning: Failed to invite friends to group event!', 'info');
+    }
+  }
+
+  // Save Premium blocked-time periods
+  if (eventType === 'personal' && validatedGmtPeriods && validatedGmtPeriods.length > 0 && newEvent?.id) {
+    const { error: periodsErr } = await arctimeReplaceEventPeriods(newEvent.id, state.userId, validatedGmtPeriods);
+    if (periodsErr) {
+      showToast('Blocked slot saved, but periods failed: ' + periodsErr.message, 'info');
     }
   }
   
@@ -2223,14 +2523,21 @@ async function loadAppData() {
     if (timezoneSelect) timezoneSelect.value = state.timezone;
   }
   
-  // Load events (RLS returns own + friends' events)
+  // Load Premium subscription status (must happen before loading periods & group chats)
+  const subResult = await arctimeGetMySubscription(session.user.id);
+  state.subscription = subResult.data || null;
+  state.premiumSchemaMissing = Boolean(subResult.schemaMissing);
+  state.isPremium = isSubscriptionActive(state.subscription) || isProfilePremium(profile);
+
+  // Load events (RLS returns own + friends' events) + Premium periods
   const eventsResult = await arctimeGetEvents(0, 6);
   if (eventsResult.error) {
     console.error('Failed to load events from Supabase:', eventsResult.error);
     showToast('Events load error: ' + eventsResult.error.message, 'info');
   }
   const events = eventsResult.data;
-  state.events = events ? events.map(mapDbEventToAppEvent) : [];
+  const mappedEvents = events ? events.map(mapDbEventToAppEvent) : [];
+  state.events = await attachPeriodsToEvents(mappedEvents);
   
   // Load friendships (get connected friends' profiles)
   const friendsResult = await arctimeGetFriends(session.user.id);
@@ -2249,9 +2556,16 @@ async function loadAppData() {
       avatar: normalizeAvatarUrl(f.avatar_url),
       color: '#8B5CF6', // Default color; could be stored per-friendship
       status: 'Available',
-      statusType: 'free'
+      statusType: 'free',
+      isPremium: isProfilePremium(f),
+      premium_until: f.premium_until || null,
+      privacyLevel: f.privacy_level || 'freebusy'
     };
   });
+
+  // Load Premium Group Chats (memberships remain visible if expired so Renew Premium lock works)
+  const groupChatsResult = await arctimeGetGroupChats();
+  state.groupChats = groupChatsResult.data || [];
   
   // Load friend requests and enrich with profile info
   const { data: requests } = await arctimeGetFriendRequests(session.user.id);
@@ -2290,7 +2604,7 @@ async function loadAppData() {
   setupRealtime();
   
   // Render everything
-  userProfileName.textContent = state.username;
+  renderUserProfileBadge();
   userProfileAvatar.src = state.avatar;
   addSignOutButton();
   
@@ -2308,12 +2622,76 @@ async function loadAppData() {
   updateNotificationsBadge();
   updateClipboardBanner();
   renderChatFriends();
+  renderPremiumView();
   
   if (typeof setupMobileAdaptation === 'function') {
     setupMobileAdaptation();
   }
+
+  // Handle cosmetic Stripe Checkout return query params while verifying status via Supabase
+  const returnParams = new URLSearchParams(window.location.search);
+  const premiumReturn = returnParams.get('premium');
+  if (premiumReturn === 'success' || premiumReturn === 'canceled') {
+    returnParams.delete('premium');
+    const cleanUrl = `${window.location.pathname}${returnParams.toString() ? '?' + returnParams.toString() : ''}${window.location.hash}`;
+    window.history.replaceState(window.history.state, '', cleanUrl);
+    openPremiumView();
+    if (premiumReturn === 'success') {
+      showToast('Payment received! Confirming your ArcTime Premium status...', 'success');
+      setTimeout(() => refreshSubscriptionAndPremiumData(), 2500);
+    } else {
+      showToast('Premium checkout was canceled.', 'info');
+    }
+    return;
+  }
   
   showToast(`Welcome, ${state.username}!`, 'success');
+}
+
+function renderUserProfileBadge() {
+  userProfileName.textContent = state.username;
+  if (isCurrentUserPremium()) {
+    const badge = document.createElement('span');
+    badge.className = 'premium-crown-badge';
+    badge.title = 'ArcTime Premium Active (£5/mo)';
+    badge.innerHTML = '<i data-lucide="crown" style="width: 13px; height: 13px;"></i>';
+    userProfileName.appendChild(badge);
+  }
+}
+
+async function refreshSubscriptionAndPremiumData() {
+  if (!state.userId) return;
+  const subResult = await arctimeGetMySubscription(state.userId);
+  state.subscription = subResult.data || null;
+  state.premiumSchemaMissing = Boolean(subResult.schemaMissing);
+  state.isPremium = isSubscriptionActive(state.subscription);
+
+  const friendsResult = await arctimeGetFriends(state.userId);
+  if (!friendsResult.error && friendsResult.data) {
+    state.friendsData = friendsResult.data;
+    state.friendsData.forEach(f => {
+      if (state.friends[f.id]) {
+        state.friends[f.id].isPremium = isProfilePremium(f);
+        state.friends[f.id].premium_until = f.premium_until || null;
+        state.friends[f.id].privacyLevel = f.privacy_level || 'freebusy';
+      }
+    });
+  }
+
+  const groupChatsResult = await arctimeGetGroupChats();
+  if (!groupChatsResult.error) {
+    state.groupChats = groupChatsResult.data || [];
+  }
+
+  await refreshEventsFromSupabase(true);
+  renderUserProfileBadge();
+  renderFriendsSidebar();
+  renderPremiumView();
+  renderChatFriends();
+  if (state.activeChatType === 'group' && state.activeChatGroupId) {
+    await selectGroupChat(state.activeChatGroupId);
+  }
+  reloadIcons();
 }
 
 let lastEventsRefreshAt = 0;
@@ -2329,7 +2707,8 @@ async function refreshEventsFromSupabase(force = false) {
   if (error || !data) return;
 
   const localOnly = state.events.filter(e => e.id && e.id.endsWith('-sim-busy'));
-  state.events = [...data.map(mapDbEventToAppEvent), ...localOnly];
+  const hydrated = await attachPeriodsToEvents(data.map(mapDbEventToAppEvent));
+  state.events = [...hydrated, ...localOnly];
   syncQuickBusyStatusUI();
   renderCalendar();
   updateSmartSuggestions();
@@ -2341,6 +2720,8 @@ function setupRealtime() {
   if (state._eventsChannel) arctimeUnsubscribe(state._eventsChannel);
   if (state._requestsChannel) arctimeUnsubscribe(state._requestsChannel);
   if (state._messagesChannel) arctimeUnsubscribe(state._messagesChannel);
+  if (state._groupMessagesChannel) arctimeUnsubscribe(state._groupMessagesChannel);
+  if (state._subscriptionChannel) arctimeUnsubscribe(state._subscriptionChannel);
   
   // Subscribe to events changes
   state._eventsChannel = arctimeSubscribeEvents('events', async () => {
@@ -2381,6 +2762,10 @@ function setupRealtime() {
       }
     });
     state._messagesChannel = arctimeSubscribeMessages(handleRealtimeChatMessage);
+    state._groupMessagesChannel = arctimeSubscribeGroupMessages(handleRealtimeGroupMessage);
+    state._subscriptionChannel = arctimeSubscribeSubscription(state.userId, () => {
+      refreshSubscriptionAndPremiumData();
+    });
   }
 }
 
@@ -2394,7 +2779,10 @@ async function saveEventsToStorage() {
     e => e.id === 'u-busy-temp' || e.id.endsWith('-sim-busy')
   );
   const { data } = await arctimeGetEvents(0, 6);
-  if (data) state.events = [...data.map(mapDbEventToAppEvent), ...localOnly];
+  if (data) {
+    const hydrated = await attachPeriodsToEvents(data.map(mapDbEventToAppEvent));
+    state.events = [...hydrated, ...localOnly];
+  }
 }
 
 function saveRequestsToStorage() {
@@ -2783,31 +3171,46 @@ saveSettingsBtn.addEventListener('click', async () => {
 // Friends Hub Tab Navigation & Management Mechanics
 // -------------------------------------------------------------
 
-// Toggle Views: Calendar vs Friends Hub
+// Toggle Views: Calendar vs Friends Hub vs Chats vs Premium
 function toggleViewMode(mode) {
   const appContainer = document.querySelector('.app-container');
 
   const isCalendar = mode === 'calendar';
   const isFriends = mode === 'friends-hub';
   const isChats = mode === 'chats';
+  const isPremium = mode === 'premium';
   if (mobilePresenter) {
-    mobilePresenter.state.switchTab(isCalendar ? 'calendar' : isFriends ? 'friends' : 'chats');
+    mobilePresenter.state.switchTab(
+      isCalendar ? 'calendar' : isFriends ? 'friends' : isChats ? 'chats' : 'premium'
+    );
   }
-  const activeButton = isCalendar ? showCalendarBtn : isFriends ? showFriendsHubBtn : showChatsBtn;
-  const viewButtons = [showCalendarBtn, showFriendsHubBtn, showChatsBtn];
+  const activeButton = isCalendar
+    ? showCalendarBtn
+    : isFriends
+      ? showFriendsHubBtn
+      : isChats
+        ? showChatsBtn
+        : showPremiumBtn;
+  const viewButtons = [showCalendarBtn, showFriendsHubBtn, showChatsBtn, showPremiumBtn].filter(Boolean);
 
   viewButtons.forEach((button) => {
     const active = button === activeButton;
     button.classList.toggle('active', active);
     button.style.background = active ? 'rgba(255, 255, 255, 0.08)' : 'none';
-    button.style.color = active ? 'var(--text-primary)' : 'var(--text-secondary)';
+    if (button === showPremiumBtn) {
+      button.style.color = '#fbbf24';
+    } else {
+      button.style.color = active ? 'var(--text-primary)' : 'var(--text-secondary)';
+    }
   });
 
   calendarWrapper.style.display = isCalendar ? 'flex' : 'none';
   friendsHubWrapper.style.display = isFriends ? 'flex' : 'none';
   chatsWrapper.style.display = isChats ? 'flex' : 'none';
+  if (premiumWrapper) premiumWrapper.style.display = isPremium ? 'flex' : 'none';
   appContainer.classList.toggle('friends-mode', isFriends);
   appContainer.classList.toggle('chat-mode', isChats);
+  appContainer.classList.toggle('premium-mode', isPremium);
 
   if (isCalendar) {
     renderCalendar();
@@ -2817,22 +3220,72 @@ function toggleViewMode(mode) {
   } else if (isChats) {
     renderChatFriends();
     loadChatPreviews();
+  } else if (isPremium) {
+    renderPremiumView();
+  }
+}
+
+function openPremiumView() {
+  toggleViewMode('premium');
+  if (mobilePresenter && document.body.classList.contains('is-mobile')) {
+    mobilePresenter.switchTab('premium');
+    document.querySelectorAll('.mobile-nav-bar .mobile-nav-btn').forEach((button) => {
+      button.classList.toggle('active', button.dataset.tab === 'premium');
+    });
+    updateMobileFabVisibility();
   }
 }
 
 showCalendarBtn.addEventListener('click', () => toggleViewMode('calendar'));
 showFriendsHubBtn.addEventListener('click', () => toggleViewMode('friends-hub'));
 showChatsBtn.addEventListener('click', () => toggleViewMode('chats'));
+if (showPremiumBtn) showPremiumBtn.addEventListener('click', () => toggleViewMode('premium'));
 document.getElementById('openFriendsFromChatsBtn').addEventListener('click', openFriendsFromChats);
 chatFriendsList.addEventListener('click', (event) => {
   const friendButton = event.target.closest('[data-friend-id]');
   if (friendButton) selectChatFriend(friendButton.dataset.friendId);
 });
+if (chatGroupsList) {
+  chatGroupsList.addEventListener('click', (event) => {
+    const groupButton = event.target.closest('[data-group-id]');
+    if (groupButton) selectGroupChat(groupButton.dataset.groupId);
+  });
+}
 chatMessageForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const friendId = state.activeChatFriendId;
   const content = chatMessageInput.value.trim();
-  if (!friendId || !content) return;
+  if (!content) return;
+
+  if (state.activeChatType === 'group') {
+    const groupId = state.activeChatGroupId;
+    if (!groupId) return;
+    if (!isCurrentUserPremium()) {
+      showToast('Renew ArcTime Premium (£5/mo) to send messages in group chats.', 'info');
+      openPremiumView();
+      return;
+    }
+
+    sendChatMessageBtn.disabled = true;
+    chatMessageInput.disabled = true;
+    try {
+      const { data, error } = await arctimeSendGroupMessage(groupId, state.userId, content);
+      if (error) {
+        console.error('Failed to send group message:', error);
+        showToast('Failed to send group message: ' + error.message, 'info');
+        return;
+      }
+      handleRealtimeGroupMessage({ new: data });
+      if (state.activeChatGroupId === groupId) chatMessageInput.value = '';
+    } finally {
+      sendChatMessageBtn.disabled = false;
+      chatMessageInput.disabled = false;
+      chatMessageInput.focus();
+    }
+    return;
+  }
+
+  const friendId = state.activeChatFriendId;
+  if (!friendId) return;
 
   sendChatMessageBtn.disabled = true;
   chatMessageInput.disabled = true;
@@ -2863,11 +3316,18 @@ chatMessageInput.addEventListener('keydown', (event) => {
 });
 let isLoadingOlderMessages = false;
 async function loadOlderChatMessages() {
-  if (!state.activeChatFriendId || !state.chatHasMoreMessages || isLoadingOlderMessages) return;
+  if (!state.chatHasMoreMessages || isLoadingOlderMessages) return;
+  if (state.activeChatType === 'group' && !state.activeChatGroupId) return;
+  if (state.activeChatType !== 'group' && !state.activeChatFriendId) return;
+
   isLoadingOlderMessages = true;
   loadOlderMessagesBtn.disabled = true;
   try {
-    await loadChatMessages(state.activeChatFriendId, false);
+    if (state.activeChatType === 'group') {
+      await loadGroupChatMessages(state.activeChatGroupId, false);
+    } else {
+      await loadChatMessages(state.activeChatFriendId, false);
+    }
   } finally {
     isLoadingOlderMessages = false;
     loadOlderMessagesBtn.disabled = false;
@@ -2893,7 +3353,100 @@ function openFriendsFromChats() {
   }
 }
 
+function renderChatGroups() {
+  if (!chatGroupsList) return;
+  chatGroupsList.replaceChildren();
+
+  const groups = [...(state.groupChats || [])];
+  const isPremium = isCurrentUserPremium();
+
+  if (groups.length === 0) {
+    if (!isPremium) {
+      const upsell = document.createElement('div');
+      upsell.className = 'chat-groups-upsell';
+      const text = document.createElement('span');
+      text.textContent = 'Create group chats with other ArcTime Premium friends (£5/month).';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'periods-upgrade-link';
+      btn.style.alignSelf = 'flex-start';
+      btn.textContent = 'Explore Premium';
+      btn.addEventListener('click', openPremiumView);
+      upsell.append(text, btn);
+      chatGroupsList.appendChild(upsell);
+    } else {
+      const empty = document.createElement('p');
+      empty.className = 'chat-friends-empty';
+      empty.style.padding = '8px 14px';
+      empty.textContent = 'No group chats yet. Click "New Group" to start one with Premium friends.';
+      chatGroupsList.appendChild(empty);
+    }
+    return;
+  }
+
+  groups.sort((a, b) => {
+    const timeA = Date.parse(state.groupChatPreviews[a.id]?.created_at || a.created_at || '') || 0;
+    const timeB = Date.parse(state.groupChatPreviews[b.id]?.created_at || b.created_at || '') || 0;
+    return timeB - timeA || (a.name || '').localeCompare(b.name || '');
+  });
+
+  groups.forEach((group) => {
+    const preview = state.groupChatPreviews[group.id];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chat-friend-button';
+    button.dataset.groupId = group.id;
+    const isActive = state.activeChatType === 'group' && state.activeChatGroupId === group.id;
+    button.classList.toggle('active', isActive);
+    button.setAttribute('aria-current', isActive ? 'true' : 'false');
+
+    const avatar = document.createElement('div');
+    avatar.className = 'chat-group-avatar';
+    avatar.innerHTML = isPremium
+      ? '<i data-lucide="users" style="width: 18px; height: 18px;"></i>'
+      : '<i data-lucide="lock" style="width: 16px; height: 16px;"></i>';
+
+    const details = document.createElement('span');
+    details.className = 'chat-friend-details';
+    const name = document.createElement('strong');
+    name.textContent = group.name;
+    const lastMessage = document.createElement('span');
+    lastMessage.className = 'chat-friend-preview';
+    if (!isPremium) {
+      lastMessage.textContent = 'Renew Premium to unlock';
+    } else if (preview) {
+      const senderLabel = preview.sender_id === state.userId
+        ? 'You'
+        : (getGroupMemberDisplayName(group, preview.sender_id) || 'Member');
+      lastMessage.textContent = `${senderLabel}: ${preview.content}`;
+    } else {
+      const memberCount = (group.members || []).length;
+      lastMessage.textContent = `${memberCount} Premium member${memberCount === 1 ? '' : 's'}`;
+    }
+    details.append(name, lastMessage);
+
+    const time = document.createElement('time');
+    time.className = 'chat-friend-time';
+    if (isPremium && preview) {
+      time.dateTime = preview.created_at;
+      time.textContent = formatChatTimestamp(preview.created_at);
+    }
+
+    button.append(avatar, details, time);
+    chatGroupsList.appendChild(button);
+  });
+}
+
+function getGroupMemberDisplayName(group, userId) {
+  if (userId === state.userId) return 'You';
+  const member = (group?.members || []).find(m => m.user_id === userId);
+  if (member?.profile) return member.profile.display_name || member.profile.username || 'Member';
+  if (state.friends[userId]) return state.friends[userId].name;
+  return 'Member';
+}
+
 function renderChatFriends() {
+  renderChatGroups();
   chatFriendsList.replaceChildren();
   const friends = [...state.friendsData];
   if (friends.length === 0) {
@@ -2901,6 +3454,7 @@ function renderChatFriends() {
     empty.className = 'chat-friends-empty';
     empty.textContent = 'Add friends to start a conversation.';
     chatFriendsList.appendChild(empty);
+    reloadIcons();
     return;
   }
 
@@ -2918,8 +3472,9 @@ function renderChatFriends() {
     button.type = 'button';
     button.className = 'chat-friend-button';
     button.dataset.friendId = friend.id;
-    button.classList.toggle('active', state.activeChatFriendId === friend.id);
-    button.setAttribute('aria-current', state.activeChatFriendId === friend.id ? 'true' : 'false');
+    const isActive = state.activeChatType === 'dm' && state.activeChatFriendId === friend.id;
+    button.classList.toggle('active', isActive);
+    button.setAttribute('aria-current', isActive ? 'true' : 'false');
 
     const avatar = document.createElement('img');
     avatar.className = 'chat-friend-avatar';
@@ -2930,6 +3485,13 @@ function renderChatFriends() {
     details.className = 'chat-friend-details';
     const name = document.createElement('strong');
     name.textContent = friend.display_name || friend.username || 'Friend';
+    if (isProfilePremium(friend)) {
+      const crown = document.createElement('span');
+      crown.className = 'premium-crown-badge';
+      crown.title = 'ArcTime Premium';
+      crown.innerHTML = '<i data-lucide="crown" style="width: 11px; height: 11px;"></i>';
+      name.appendChild(crown);
+    }
     const lastMessage = document.createElement('span');
     lastMessage.className = 'chat-friend-preview';
     if (preview) {
@@ -2949,6 +3511,7 @@ function renderChatFriends() {
     button.append(avatar, details, time);
     chatFriendsList.appendChild(button);
   });
+  reloadIcons();
 }
 
 function formatChatTimestamp(timestamp) {
@@ -2959,7 +3522,29 @@ function formatChatTimestamp(timestamp) {
 }
 
 async function loadChatPreviews() {
-  if (!state.userId || state.friendsData.length === 0) return;
+  if (!state.userId) return;
+
+  // Refresh group chats & their latest previews
+  const groupRes = await arctimeGetGroupChats();
+  if (!groupRes.error && groupRes.data) {
+    state.groupChats = groupRes.data;
+    if (isCurrentUserPremium() && state.groupChats.length > 0) {
+      const groupIds = state.groupChats.map(g => g.id);
+      const { data: recentGroupMsgs } = await arctimeGetRecentGroupMessages(groupIds);
+      const updatedGroupPreviews = {};
+      (recentGroupMsgs || []).forEach((msg) => {
+        if (!updatedGroupPreviews[msg.group_id]) {
+          updatedGroupPreviews[msg.group_id] = msg;
+        }
+      });
+      state.groupChatPreviews = updatedGroupPreviews;
+    }
+  }
+
+  if (state.friendsData.length === 0) {
+    renderChatFriends();
+    return;
+  }
   let result;
   try {
     result = await arctimeGetRecentMessages(state.userId);
@@ -2996,7 +3581,9 @@ async function selectChatFriend(friendId) {
   const friend = state.friendsData.find((candidate) => candidate.id === friendId);
   if (!friend) return;
 
+  state.activeChatType = 'dm';
   state.activeChatFriendId = friendId;
+  state.activeChatGroupId = null;
   state.chatMessages = [];
   state.chatMessagesOffset = 0;
   state.chatHasMoreMessages = false;
@@ -3004,12 +3591,103 @@ async function selectChatFriend(friendId) {
   chatThreadEmpty.style.display = 'none';
   chatThread.style.display = 'flex';
   chatsWrapper.classList.add('has-active-chat');
+  if (chatPremiumLockBanner) chatPremiumLockBanner.style.display = 'none';
+  chatMessagesList.style.display = 'flex';
+  chatMessageForm.style.display = 'flex';
+  chatThreadAvatar.style.display = 'block';
+  if (chatThreadGroupIcon) chatThreadGroupIcon.style.display = 'none';
+  if (chatGroupActions) chatGroupActions.style.display = 'none';
   chatThreadAvatar.src = normalizeAvatarUrl(friend.avatar_url || state.avatar);
   chatThreadAvatar.alt = '';
   chatThreadName.textContent = friend.display_name || friend.username || 'Friend';
+  if (chatThreadSubtitle) {
+    chatThreadSubtitle.textContent = isProfilePremium(friend) ? 'ArcTime Premium Friend' : 'Friend';
+  }
   chatMessagesList.textContent = 'Loading messages...';
   renderChatFriends();
   await loadChatMessages(friendId, true);
+}
+
+async function selectGroupChat(groupId) {
+  const group = (state.groupChats || []).find(g => g.id === groupId);
+  if (!group) return;
+
+  state.activeChatType = 'group';
+  state.activeChatGroupId = groupId;
+  state.activeChatFriendId = null;
+  state.chatMessages = [];
+  state.chatMessagesOffset = 0;
+  state.chatHasMoreMessages = false;
+  loadOlderMessagesBtn.style.display = 'none';
+  chatThreadEmpty.style.display = 'none';
+  chatThread.style.display = 'flex';
+  chatsWrapper.classList.add('has-active-chat');
+  chatThreadAvatar.style.display = 'none';
+  if (chatThreadGroupIcon) chatThreadGroupIcon.style.display = 'flex';
+  chatThreadName.textContent = group.name;
+
+  const memberCount = (group.members || []).length;
+  if (chatThreadSubtitle) {
+    chatThreadSubtitle.textContent = `Premium Group · ${memberCount} member${memberCount === 1 ? '' : 's'}`;
+  }
+
+  if (!isCurrentUserPremium()) {
+    if (chatGroupActions) chatGroupActions.style.display = 'none';
+    if (chatPremiumLockBanner) chatPremiumLockBanner.style.display = 'flex';
+    chatMessagesList.style.display = 'none';
+    chatMessageForm.style.display = 'none';
+    renderChatFriends();
+    reloadIcons();
+    return;
+  }
+
+  if (chatPremiumLockBanner) chatPremiumLockBanner.style.display = 'none';
+  if (chatGroupActions) chatGroupActions.style.display = 'flex';
+  chatMessagesList.style.display = 'flex';
+  chatMessageForm.style.display = 'flex';
+  chatMessagesList.textContent = 'Loading group messages...';
+  renderChatFriends();
+  await loadGroupChatMessages(groupId, true);
+  reloadIcons();
+}
+
+async function loadGroupChatMessages(groupId, initialLoad) {
+  const offset = initialLoad ? 0 : state.chatMessagesOffset;
+  const previousHeight = chatMessagesList.scrollHeight;
+  const previousScrollTop = chatMessagesList.scrollTop;
+  if (initialLoad) chatMessagesList.textContent = 'Loading group messages...';
+
+  const { data, error } = await arctimeGetGroupMessages(groupId, offset, 50);
+  if (state.activeChatType !== 'group' || state.activeChatGroupId !== groupId) return;
+  if (error) {
+    if (initialLoad) chatMessagesList.textContent = 'Unable to load group messages.';
+    showToast('Failed to load group messages: ' + error.message, 'info');
+    return;
+  }
+
+  const fetchedMessages = data || [];
+  if (initialLoad) {
+    const fetchedIds = new Set(fetchedMessages.map(m => m.id));
+    const liveMessages = state.chatMessages.filter(m => !fetchedIds.has(m.id));
+    state.chatMessages = [...fetchedMessages, ...liveMessages];
+    state.chatMessages.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    state.chatMessagesOffset = Math.max(state.chatMessagesOffset, fetchedMessages.length + liveMessages.length);
+  } else {
+    const loadedIds = new Set(state.chatMessages.map(m => m.id));
+    const olderMessages = fetchedMessages.filter(m => !loadedIds.has(m.id));
+    state.chatMessages = [...olderMessages, ...state.chatMessages];
+    state.chatMessagesOffset += olderMessages.length;
+  }
+
+  state.chatHasMoreMessages = fetchedMessages.length === 50;
+  loadOlderMessagesBtn.style.display = state.chatHasMoreMessages ? 'inline-flex' : 'none';
+  renderChatMessages();
+
+  if (initialLoad) {
+    chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
+  } else {
+    chatMessagesList.scrollTop = chatMessagesList.scrollHeight - previousHeight + previousScrollTop;
+  }
 }
 
 async function loadChatMessages(friendId, initialLoad) {
@@ -3076,6 +3754,10 @@ function renderChatMessages() {
     return;
   }
 
+  const activeGroup = state.activeChatType === 'group'
+    ? (state.groupChats || []).find(g => g.id === state.activeChatGroupId)
+    : null;
+
   state.chatMessages.forEach((message) => {
     const row = document.createElement('div');
     const sentByCurrentUser = message.sender_id === state.userId;
@@ -3083,6 +3765,12 @@ function renderChatMessages() {
 
     const bubble = document.createElement('div');
     bubble.className = 'chat-message-bubble';
+    if (activeGroup && !sentByCurrentUser) {
+      const senderName = document.createElement('span');
+      senderName.className = 'chat-message-sender';
+      senderName.textContent = getGroupMemberDisplayName(activeGroup, message.sender_id);
+      bubble.appendChild(senderName);
+    }
     appendChatMessageContent(bubble, message.content);
     const time = document.createElement('time');
     time.className = 'chat-message-time';
@@ -3092,6 +3780,38 @@ function renderChatMessages() {
     row.appendChild(bubble);
     chatMessagesList.appendChild(row);
   });
+}
+
+function handleRealtimeGroupMessage(payload) {
+  const message = payload?.new;
+  if (!message || !state.userId || !isCurrentUserPremium()) return;
+  const groupId = message.group_id;
+  if (!groupId) return;
+
+  const currentPreview = state.groupChatPreviews[groupId];
+  if (!currentPreview || Date.parse(message.created_at) >= Date.parse(currentPreview.created_at)) {
+    state.groupChatPreviews[groupId] = message;
+  }
+  renderChatGroups();
+
+  if (state.activeChatType !== 'group' || state.activeChatGroupId !== groupId) return;
+  if (!state.chatMessages.some(existing => existing.id === message.id)) {
+    const distanceFromBottom =
+      chatMessagesList.scrollHeight - chatMessagesList.scrollTop - chatMessagesList.clientHeight;
+    const wasNearBottom = distanceFromBottom <= 80;
+    const previousScrollTop = chatMessagesList.scrollTop;
+    const sentByCurrentUser = message.sender_id === state.userId;
+
+    state.chatMessages.push(message);
+    state.chatMessages.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    state.chatMessagesOffset += 1;
+    renderChatMessages();
+    if (sentByCurrentUser || wasNearBottom) {
+      chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
+    } else {
+      chatMessagesList.scrollTop = previousScrollTop;
+    }
+  }
 }
 
 function handleRealtimeChatMessage(payload) {
@@ -3129,7 +3849,9 @@ function handleRealtimeChatMessage(payload) {
 }
 
 function closeChatConversation() {
+  state.activeChatType = null;
   state.activeChatFriendId = null;
+  state.activeChatGroupId = null;
   state.chatMessages = [];
   state.chatMessagesOffset = 0;
   state.chatHasMoreMessages = false;
@@ -3138,6 +3860,374 @@ function closeChatConversation() {
   chatsWrapper.classList.remove('has-active-chat');
   renderChatFriends();
 }
+
+// -------------------------------------------------------------
+// ARCTIME PREMIUM (£5/month) VIEW, CHECKOUT & GROUP CHAT MODALS
+// -------------------------------------------------------------
+
+function renderPremiumView() {
+  const statusBanner = document.getElementById('premiumStatusBanner');
+  const modeBadge = document.getElementById('premiumBillingModeBadge');
+  const checkoutBtn = document.getElementById('openPremiumCheckoutBtn');
+  const manageActions = document.getElementById('premiumManageActions');
+  const cancelBtn = document.getElementById('cancelPremiumBtn');
+  const simulateExpireBtn = document.getElementById('simulateExpirePremiumBtn');
+  const friendsSummary = document.getElementById('premiumFriendsSummaryText');
+  if (!statusBanner) return;
+
+  const billingMode = typeof arctimeGetBillingMode === 'function' ? arctimeGetBillingMode() : 'preview';
+  if (modeBadge) {
+    modeBadge.textContent = billingMode === 'stripe' ? 'LIVE STRIPE GBP' : 'PREVIEW BILLING';
+  }
+
+  const sub = state.subscription;
+  const active = isCurrentUserPremium();
+  const renewalDateStr = sub?.current_period_end
+    ? new Date(sub.current_period_end).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+    : '';
+
+  statusBanner.classList.remove('active', 'expired');
+
+  if (state.premiumSchemaMissing) {
+    statusBanner.classList.add('expired');
+    statusBanner.innerHTML = '<strong>Database setup needed</strong><span>Run <code>premium-migration.sql</code> in your Supabase SQL Editor to enable £5/month subscriptions, group chats, and period schedules.</span>';
+  } else if (active) {
+    statusBanner.classList.add('active');
+    const cancelNote = sub?.cancel_at_period_end
+      ? `Cancels on ${renewalDateStr} — you keep full Premium access until then.`
+      : `Active £5/month plan · Next billing date: ${renewalDateStr || '1 month from today'}.`;
+    statusBanner.innerHTML = `<strong>ArcTime Premium Active</strong><span>${cancelNote}</span>`;
+  } else if (sub && (sub.status === 'expired' || sub.status === 'canceled')) {
+    statusBanner.classList.add('expired');
+    statusBanner.innerHTML = '<strong>Subscription Expired</strong><span>Your past group chats and period schedules are safely kept. Renew for £5/month to unlock them again.</span>';
+  } else {
+    statusBanner.innerHTML = '<strong>Current Plan: Free</strong><span>Upgrade for £5/month to unlock Premium-to-Premium Group Chats and Blocked-Time Period Schedules.</span>';
+  }
+
+  if (checkoutBtn) {
+    checkoutBtn.style.display = active && !sub?.cancel_at_period_end ? 'none' : 'inline-flex';
+    checkoutBtn.innerHTML = `<i data-lucide="crown" aria-hidden="true"></i> ${
+      sub && !active ? 'Renew Premium — £5/mo' : 'Upgrade to Premium — £5/mo'
+    }`;
+  }
+
+  if (manageActions) {
+    manageActions.style.display = active ? 'flex' : 'none';
+  }
+  if (cancelBtn) {
+    cancelBtn.style.display = active && !sub?.cancel_at_period_end ? 'block' : 'none';
+    cancelBtn.textContent = billingMode === 'stripe' ? 'Manage Billing in Stripe' : 'Cancel at Period End';
+  }
+  if (simulateExpireBtn) {
+    simulateExpireBtn.style.display = active && billingMode === 'preview' ? 'block' : 'none';
+  }
+
+  if (friendsSummary) {
+    const { premiumFriends } = partitionFriendsByPremium(state.friendsData);
+    const totalFriends = state.friendsData.length;
+    friendsSummary.textContent = totalFriends > 0
+      ? `${premiumFriends.length} of your ${totalFriends} friend${totalFriends === 1 ? '' : 's'} currently have ArcTime Premium and can join your group chats & view your period schedules.`
+      : 'Add friends to see who has ArcTime Premium. Ready to switch to real £5/mo Stripe card billing as soon as your bank account is connected.';
+  }
+
+  reloadIcons();
+}
+
+function openPremiumCheckoutModal() {
+  const modal = document.getElementById('premiumCheckoutModal');
+  if (!modal) return;
+  const billingMode = typeof arctimeGetBillingMode === 'function' ? arctimeGetBillingMode() : 'preview';
+  if (billingMode === 'stripe') {
+    handleStartStripeCheckout();
+    return;
+  }
+  const nameInput = document.getElementById('checkoutCardName');
+  if (nameInput && !nameInput.value) nameInput.value = state.username || '';
+  modal.classList.add('open');
+  reloadIcons();
+}
+
+function closePremiumCheckoutModal() {
+  const modal = document.getElementById('premiumCheckoutModal');
+  if (modal) modal.classList.remove('open');
+}
+
+async function handleStartStripeCheckout() {
+  const btn = document.getElementById('openPremiumCheckoutBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const { data, error } = await arctimeStartPremiumCheckout();
+    if (error) {
+      showToast('Checkout error: ' + error.message, 'info');
+      return;
+    }
+    if (data?.url) {
+      window.location.href = data.url;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.getElementById('openPremiumCheckoutBtn')?.addEventListener('click', openPremiumCheckoutModal);
+document.getElementById('closePremiumCheckoutBtn')?.addEventListener('click', closePremiumCheckoutModal);
+document.getElementById('cancelPremiumCheckoutBtn')?.addEventListener('click', closePremiumCheckoutModal);
+document.getElementById('chatRenewPremiumBtn')?.addEventListener('click', openPremiumView);
+document.getElementById('premiumGoToChatsBtn')?.addEventListener('click', () => toggleViewMode('chats'));
+document.getElementById('premiumGoToCalendarBtn')?.addEventListener('click', () => toggleViewMode('calendar'));
+
+document.getElementById('premiumCheckoutForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const confirmBtn = document.getElementById('confirmPremiumCheckoutBtn');
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Activating...';
+  }
+  try {
+    const { error } = await arctimeStartPremiumCheckout();
+    if (error) {
+      showToast(error.message, 'info');
+      return;
+    }
+    closePremiumCheckoutModal();
+    await refreshSubscriptionAndPremiumData();
+    addNotification('ArcTime Premium Active', 'Welcome to ArcTime Premium (£5/mo)! Group chats and blocked-time periods are unlocked.', 'success');
+    showToast('ArcTime Premium (£5/mo) activated!', 'success');
+  } finally {
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.innerHTML = '<i data-lucide="crown" style="width: 15px; height: 15px;"></i> Activate Premium (£5/mo)';
+      reloadIcons();
+    }
+  }
+});
+
+document.getElementById('cancelPremiumBtn')?.addEventListener('click', async () => {
+  const { data, error, mode } = await arctimeCancelPremiumSubscription();
+  if (error) {
+    showToast('Failed to update subscription: ' + error.message, 'info');
+    return;
+  }
+  if (mode === 'stripe' && data?.url) {
+    window.location.href = data.url;
+    return;
+  }
+  await refreshSubscriptionAndPremiumData();
+  showToast('Subscription set to cancel at the end of the billing period.', 'info');
+});
+
+document.getElementById('simulateExpirePremiumBtn')?.addEventListener('click', async () => {
+  const { error } = await arctimeExpirePreviewPremium();
+  if (error) {
+    showToast('Failed to simulate expiry: ' + error.message, 'info');
+    return;
+  }
+  await refreshSubscriptionAndPremiumData();
+  showToast('Preview: Subscription set to expired. Group chats & periods are now locked until renewal.', 'info');
+});
+
+// Group Chat Modals (Premium-to-Premium only)
+function openCreateGroupModal() {
+  if (!isCurrentUserPremium()) {
+    showToast('ArcTime Premium (£5/mo) is required to create group chats.', 'info');
+    openPremiumView();
+    return;
+  }
+  const modal = document.getElementById('createGroupChatModal');
+  const list = document.getElementById('createGroupMembersList');
+  const nameInput = document.getElementById('groupChatNameInput');
+  if (!modal || !list) return;
+
+  if (nameInput) nameInput.value = '';
+  list.replaceChildren();
+
+  const { premiumFriends, nonPremiumFriends } = partitionFriendsByPremium(state.friendsData);
+  if (state.friendsData.length === 0) {
+    const empty = document.createElement('p');
+    empty.style.fontSize = '12px';
+    empty.style.color = 'var(--text-muted)';
+    empty.textContent = 'Add friends first before creating a group chat.';
+    list.appendChild(empty);
+  } else {
+    premiumFriends.forEach((friend) => {
+      const label = document.createElement('label');
+      label.className = 'group-member-option';
+      label.innerHTML = `
+        <span class="group-member-option-left">
+          <input type="checkbox" name="groupChatFriend" value="${friend.id}">
+          <img src="${normalizeAvatarUrl(friend.avatar_url || state.avatar)}" alt="">
+          <span>${friend.display_name || friend.username}</span>
+        </span>
+        <span class="premium-pill-mini">PREMIUM</span>
+      `;
+      list.appendChild(label);
+    });
+    nonPremiumFriends.forEach((friend) => {
+      const row = document.createElement('div');
+      row.className = 'group-member-option disabled';
+      row.innerHTML = `
+        <span class="group-member-option-left">
+          <input type="checkbox" disabled>
+          <img src="${normalizeAvatarUrl(friend.avatar_url || state.avatar)}" alt="">
+          <span>${friend.display_name || friend.username}</span>
+        </span>
+        <span style="font-size: 10px; color: var(--text-muted);">Requires Premium</span>
+      `;
+      list.appendChild(row);
+    });
+  }
+
+  modal.classList.add('open');
+  reloadIcons();
+}
+
+function closeCreateGroupModal() {
+  document.getElementById('createGroupChatModal')?.classList.remove('open');
+}
+
+document.getElementById('openCreateGroupBtn')?.addEventListener('click', openCreateGroupModal);
+document.getElementById('closeCreateGroupModalBtn')?.addEventListener('click', closeCreateGroupModal);
+document.getElementById('cancelCreateGroupBtn')?.addEventListener('click', closeCreateGroupModal);
+
+document.getElementById('createGroupChatForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!isCurrentUserPremium()) {
+    closeCreateGroupModal();
+    openPremiumView();
+    return;
+  }
+
+  const name = document.getElementById('groupChatNameInput')?.value?.trim() || '';
+  if (!name) return;
+
+  const selectedIds = Array.from(
+    document.querySelectorAll('input[name="groupChatFriend"]:checked')
+  ).map(cb => cb.value);
+
+  const submitBtn = document.getElementById('submitCreateGroupBtn');
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const { data: created, error } = await arctimeCreateGroupChat(name, state.userId, selectedIds);
+    if (error && !created) {
+      showToast('Failed to create group chat: ' + error.message, 'info');
+      return;
+    }
+    if (error) {
+      showToast(error.message, 'info');
+    } else {
+      showToast(`Created Premium group "${name}"!`, 'success');
+    }
+    closeCreateGroupModal();
+    await loadChatPreviews();
+    if (created?.id) {
+      await selectGroupChat(created.id);
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+});
+
+function openAddGroupMemberModal() {
+  const group = (state.groupChats || []).find(g => g.id === state.activeChatGroupId);
+  if (!group || !isCurrentUserPremium()) return;
+
+  const modal = document.getElementById('addGroupMemberModal');
+  const list = document.getElementById('addGroupMemberList');
+  if (!modal || !list) return;
+
+  const existingIds = new Set((group.members || []).map(m => m.user_id));
+  const candidates = state.friendsData.filter(f => !existingIds.has(f.id));
+  const { premiumFriends, nonPremiumFriends } = partitionFriendsByPremium(candidates);
+
+  list.replaceChildren();
+  if (candidates.length === 0) {
+    const empty = document.createElement('p');
+    empty.style.fontSize = '12px';
+    empty.style.color = 'var(--text-muted)';
+    empty.textContent = 'All of your friends are already in this group.';
+    list.appendChild(empty);
+  } else {
+    premiumFriends.forEach((friend) => {
+      const row = document.createElement('div');
+      row.className = 'group-member-option';
+      row.innerHTML = `
+        <span class="group-member-option-left">
+          <img src="${normalizeAvatarUrl(friend.avatar_url || state.avatar)}" alt="">
+          <span>${friend.display_name || friend.username}</span>
+        </span>
+      `;
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'periods-upgrade-link';
+      addBtn.textContent = 'Add';
+      addBtn.addEventListener('click', async () => {
+        addBtn.disabled = true;
+        const { error } = await arctimeAddGroupChatMember(group.id, friend.id);
+        if (error) {
+          showToast('Could not add member (must have active Premium): ' + error.message, 'info');
+          addBtn.disabled = false;
+          return;
+        }
+        showToast(`Added ${friend.display_name || friend.username} to ${group.name}!`, 'success');
+        modal.classList.remove('open');
+        await loadChatPreviews();
+        await selectGroupChat(group.id);
+      });
+      row.appendChild(addBtn);
+      list.appendChild(row);
+    });
+    nonPremiumFriends.forEach((friend) => {
+      const row = document.createElement('div');
+      row.className = 'group-member-option disabled';
+      row.innerHTML = `
+        <span class="group-member-option-left">
+          <img src="${normalizeAvatarUrl(friend.avatar_url || state.avatar)}" alt="">
+          <span>${friend.display_name || friend.username}</span>
+        </span>
+        <span style="font-size: 10px; color: var(--text-muted);">Requires Premium</span>
+      `;
+      list.appendChild(row);
+    });
+  }
+
+  modal.classList.add('open');
+}
+
+document.getElementById('addGroupMemberBtn')?.addEventListener('click', openAddGroupMemberModal);
+document.getElementById('closeAddGroupMemberBtn')?.addEventListener('click', () => {
+  document.getElementById('addGroupMemberModal')?.classList.remove('open');
+});
+document.getElementById('cancelAddGroupMemberBtn')?.addEventListener('click', () => {
+  document.getElementById('addGroupMemberModal')?.classList.remove('open');
+});
+
+document.getElementById('leaveGroupBtn')?.addEventListener('click', async () => {
+  const groupId = state.activeChatGroupId;
+  if (!groupId || !state.userId) return;
+  const { error } = await arctimeLeaveGroupChat(groupId, state.userId);
+  if (error) {
+    showToast('Failed to leave group: ' + error.message, 'info');
+    return;
+  }
+  showToast('Left group chat.', 'info');
+  closeChatConversation();
+  await loadChatPreviews();
+});
+
+// Periods Editor Buttons in Booking Modal
+document.getElementById('addPeriodRowBtn')?.addEventListener('click', () => {
+  if (!isCurrentUserPremium()) {
+    closeBookingModal();
+    openPremiumView();
+    return;
+  }
+  addPeriodEditorRow();
+});
+
+document.getElementById('bookingUpgradePremiumBtn')?.addEventListener('click', () => {
+  closeBookingModal();
+  openPremiumView();
+});
 
 // Update Navbar Notification Badge
 function updateBadgeDisplay() {
@@ -3710,6 +4800,8 @@ document.querySelectorAll('input[name="eventType"]').forEach(radio => {
         submitBookingBtn.textContent = 'Create Shared Event';
       }
     }
+    const editingEv = state.editingEventId ? state.events.find(ev => ev.id === state.editingEventId) : null;
+    renderBookingPeriodsSection(e.target.value, editingEv?.periods || []);
   });
 });
 
@@ -3864,6 +4956,8 @@ function setupMobileAdaptation() {
         toggleViewMode('friends-hub');
       } else if (tabName === 'chats') {
         toggleViewMode('chats');
+      } else if (tabName === 'premium') {
+        toggleViewMode('premium');
       } else if (tabName === 'settings') {
         openSettings();
       }
