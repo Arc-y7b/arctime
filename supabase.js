@@ -5,8 +5,8 @@
 
 const SUPABASE_URL = 'https://bszdmkydzzujvctgihqk.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_Wyo_dz2gBAhc6Xg46R8qvg_UPRLIS73';
-// Switch to 'stripe' after deploying the Edge Functions in supabase/functions/ (see docs/stripe-setup.md)
-const ARCTIME_BILLING_MODE = 'preview';
+// Billing mode: 'stripe' uses Supabase Edge Functions + Stripe Checkout/Portal/Webhooks
+const ARCTIME_BILLING_MODE = 'stripe';
 
 function arctimeGetBillingMode() {
   return ARCTIME_BILLING_MODE;

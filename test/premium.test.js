@@ -167,12 +167,17 @@ test('premium-migration.sql enforces server-side Premium-to-Premium RLS and prot
   );
 });
 
-test('supabase.js Premium checkout and period replacement helpers work in preview mode', async () => {
+test('supabase.js Premium checkout invokes Stripe Edge Function and period replacement works', async () => {
   const calls = [];
   const client = {
-    rpc(name) {
-      calls.push({ type: 'rpc', name });
-      return Promise.resolve({ data: { status: 'active', price_gbp_pence: 500 }, error: null });
+    functions: {
+      invoke(name, opts) {
+        calls.push({ type: 'function', name, opts });
+        return Promise.resolve({
+          data: { url: 'https://checkout.stripe.com/c/pay/cs_test_123', sessionId: 'cs_test_123' },
+          error: null
+        });
+      }
     },
     from(table) {
       const req = { type: 'from', table };
@@ -197,11 +202,12 @@ test('supabase.js Premium checkout and period replacement helpers work in previe
   const context = { window };
   runInNewContext(source, context);
 
-  assert.equal(context.arctimeGetBillingMode(), 'preview');
+  assert.equal(context.arctimeGetBillingMode(), 'stripe');
   const checkoutRes = await context.arctimeStartPremiumCheckout();
-  assert.equal(checkoutRes.mode, 'preview');
-  assert.equal(checkoutRes.data.status, 'active');
-  assert.equal(calls[0].name, 'activate_preview_premium');
+  assert.equal(checkoutRes.mode, 'stripe');
+  assert.match(checkoutRes.data.url, /^https:\/\/checkout\.stripe\.com\//);
+  assert.equal(calls[0].type, 'function');
+  assert.equal(calls[0].name, 'create-checkout-session');
 
   const periodsRes = await context.arctimeReplaceEventPeriods('ev-1', 'u-1', [
     { title: 'Maths', start_time: '07:25', end_time: '08:25', sort_order: 0 }
