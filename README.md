@@ -196,27 +196,37 @@ Here is a breakdown of all frontend features in ArcTime, how they behave, and ho
 
 ## Resume Work Prompt (ArcTime Premium & Stripe Integration)
 
-Copy and paste the prompt below into a new session whenever you're ready to continue connecting live Stripe billing and finishing the Premium rollout:
+Copy and paste the prompt below into a new session whenever you're ready to continue from this exact point:
 
 ```text
 We are continuing work on ArcTime (/home/aarav/Projects/arctime, hosted at https://arc-y7b.github.io/arctime/, Supabase project ref: bszdmkydzzujvctgihqk).
 
-Current state already committed on main:
-1. Full ArcTime Premium (£5/month GBP) UI & logic is implemented and tested (49/49 tests passing via `node --test test/*.test.js`):
+Current state already committed, deployed, and verified on main:
+1. Full ArcTime Premium (£5/month GBP) UI, logic, database schema, and tests (49/49 passing via `node --test test/*.test.js`):
    - Dedicated Premium tab on desktop & mobile (`index.html`, `app.js`, `style.css`, `mobile.js`, `premium.js`).
-   - Premium-to-Premium Group Chats (`group_chats`, `group_chat_members`, `group_messages`) inside the Chats area, with Renew Premium lock if expired (history preserved).
+   - Premium-to-Premium Group Chats (`group_chats`, `group_chat_members`, `group_messages`) inside Chats, with Renew Premium lock if expired (history preserved).
    - Premium-to-Premium Blocked-Time Sub-Periods (`event_periods`, e.g. school subjects inside a blocked slot), visible to Premium friends even on Free/Busy privacy (hidden only on Private).
-   - Complete idempotent SQL migration in `premium-migration.sql` (including `subscriptions`, `stripe_webhook_events`, `profiles.premium_until` tamper protection, and strict RLS).
-   - Hardened Stripe Supabase Edge Functions in `supabase/functions/` (`create-checkout-session`, `create-portal-session`, `stripe-webhook` with signature verification, idempotency, and invoice.payment_succeeded/failed handling) + setup guide in `docs/stripe-setup.md`.
-   - Stripe MCP server (`https://mcp.stripe.com`) configured in `~/.gemini/config/mcp_config.json`.
-   - `ARCTIME_BILLING_MODE` in `supabase.js` is currently set to `'preview'` so we can test before live Stripe/bank payouts are connected.
+2. Supabase database & Edge Functions are LIVE and verified:
+   - `premium-migration.sql` is applied in Supabase (all 6 tables live: `subscriptions`, `stripe_webhook_events`, `group_chats`, `group_chat_members`, `group_messages`, `event_periods`).
+   - All 3 Edge Functions are deployed on `bszdmkydzzujvctgihqk`:
+     - `create-checkout-session` (verify_jwt: true)
+     - `create-portal-session` (verify_jwt: true)
+     - `stripe-webhook` (verify_jwt: false, signature verification + idempotency enabled)
+   - `ARCTIME_BILLING_MODE` in `supabase.js` is set to `'stripe'` (`LIVE STRIPE GBP`).
+3. Stripe Sandbox (Test Mode) end-to-end checkout & webhooks are VERIFIED:
+   - Test Price `price_1UmI7hPeMv6FjVHZPqmL5im2` (£5.00/mo GBP) and Webhook `we_1UmIPqPeMv6FjVHZycFm7sLA` are active.
+   - Both `@arc_y7b` and `@archub` completed £5.00 GBP test payments (`provider: 'stripe'`, `status: 'active'`), and `stripe_webhook_events` logged `checkout.session.completed` and `invoice.payment_succeeded` cleanly.
+   - Stripe MCP server (`https://mcp.stripe.com`) is configured in `~/.gemini/config/mcp_config.json`.
 
-What we need to do next:
-1. Verify/apply `premium-migration.sql` in the Supabase SQL Editor (bszdmkydzzujvctgihqk) if not yet run, and test Preview Mode (upgrade, create a Premium group chat, add periods to a blocked time, test expiry/renewal).
-2. Confirm the Stripe MCP server (`https://mcp.stripe.com`) is authenticated and run `stripe_implementation_planner` for https://arc-y7b.github.io/arctime/ (Payments + Billing, £5/month GBP subscription) to review our existing Stripe Edge Functions against the generated plan.
-3. Update the Stripe Business Website URL in Stripe Dashboard from https://github.com/Arc-y7b to https://arc-y7b.github.io/arctime/.
-4. Create the £5.00/month GBP Product & Price in Stripe (test mode first, then live once bank payouts are set up), configure Supabase Edge Function secrets (`STRIPE_SECRET_KEY`, `STRIPE_PREMIUM_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`), deploy the 3 Edge Functions, and set up the Stripe Webhook + Customer Portal per `docs/stripe-setup.md`.
-5. When ready for live billing: switch `ARCTIME_BILLING_MODE` in `supabase.js` from `'preview'` to `'stripe'`, drop the 3 preview RPCs in Supabase, run end-to-end checkout/webhook/portal tests, and push to GitHub.
+What we can do next when we resume:
+1. Test Premium-to-Premium features end-to-end between `@arc_y7b` and `@archub` (become friends, create a Premium Group Chat, add school periods inside a blocked slot, verify Stripe Customer Billing Portal cancel/manage flow).
+2. Clean up old unused Dashboard placeholder Edge Functions (`clever-function`, `super-task`, `hyper-handler`) and revoke/rotate the temporary Supabase PAT.
+3. Optional: authenticate the Stripe MCP server (`https://mcp.stripe.com`) in the new session and run `stripe_implementation_planner` for a final review.
+4. When ready to accept real £5/month GBP payments (bank payouts active in Stripe):
+   - Update Stripe Business Website URL to `https://arc-y7b.github.io/arctime/` and activate Stripe Customer Portal in Live Mode.
+   - Create the Live Mode £5.00/mo GBP Product & Price + Live Webhook endpoint (`https://bszdmkydzzujvctgihqk.supabase.co/functions/v1/stripe-webhook`).
+   - Update Supabase Edge Function Secrets (`STRIPE_SECRET_KEY`, `STRIPE_PREMIUM_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`) to Live Mode values.
+   - Drop the 3 preview-mode RPCs in Supabase SQL Editor (`activate_preview_premium`, `cancel_preview_premium`, `expire_preview_premium`) per `docs/stripe-setup.md`.
 ```
 
 
