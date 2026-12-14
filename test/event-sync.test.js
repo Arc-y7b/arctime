@@ -55,7 +55,18 @@ test('index.html bumps app.js and style.css cache-busting query strings for mobi
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.19">/);
   assert.match(html, /<script src="supabase\.js\?v=3\.9"><\/script>/);
-  assert.match(html, /<script type="module" src="app\.js\?v=3\.19"><\/script>/);
+  assert.match(html, /<script type="module" src="app\.js\?v=3\.20"><\/script>/);
+});
+
+test('app defaults to GMT timezone and evaluates past-time checks and quick-busy scroll in active timezone', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+
+  assert.match(html, /<option value="GMT" selected>GMT \(UTC\+0\)<\/option>/);
+  assert.match(app, /timezone:\s*'GMT'/);
+  assert.match(app, /profile\.timezone \|\| 'GMT'/);
+  assert.match(app, /isDateTimeInPast\(selectedDateKey, startTimeStr, new Date\(\), state\.timezone\)/);
+  assert.match(app, /gridScroll\.scrollTop = Math\.max\(0, scrollTargetMinutes - 60\);/);
 });
 
 test('user avatar status dot updates color between online (Free) and busy (Busy)', async () => {

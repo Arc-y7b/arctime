@@ -13,7 +13,7 @@ import {
   getNowInTimezone,
   computeQuickBusyWindow,
   isQuickBusyEventActiveNow
-} from './event-dates.js?v=1.1';
+} from './event-dates.js?v=1.2';
 import {
   formatGbpPrice,
   isSubscriptionActive,
@@ -48,7 +48,7 @@ const state = {
   highlightCommonFree: true,
   selectedFriends: [], // No friends selected by default
   durationMinutes: 60,
-  timezone: 'BST', // Default active timezone (GMT+1)
+  timezone: 'GMT', // Default active timezone (UTC+0)
   copiedEvent: JSON.parse(localStorage.getItem('arctime_copied_event')) || null,
   editingEventId: null,
   
@@ -787,13 +787,11 @@ function renderCalendarHeader() {
   // Clear headers except first space
   calendarGridHeader.innerHTML = '<div class="time-col-header"></div>';
   
-  const today = new Date();
+  const nowDisplay = getNowInTimezone(state.timezone);
   
   for (let i = 0; i < 7; i++) {
     const date = getDateOfIndex(i);
-    const isSameDay = today.getDate() === date.getDate() &&
-                      today.getMonth() === date.getMonth() &&
-                      today.getFullYear() === date.getFullYear();
+    const isSameDay = getDateKeyForWeekDay(state.currentWeekStart, i) === nowDisplay.dateKey;
                       
     const dayHeader = document.createElement('div');
     dayHeader.className = `day-header ${isSameDay ? 'is-today' : ''}`;
@@ -866,25 +864,14 @@ function renderWeekView() {
         // Round to nearest 30 mins
         const roundedMin = Math.round(clickedMinTotal / 30) * 30;
         
-        const today = new Date();
-        const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-        const dateOfColumn = getDateOfIndex(d);
-        const columnStart = new Date(dateOfColumn.getFullYear(), dateOfColumn.getMonth(), dateOfColumn.getDate());
+        const columnDateKey = getDateKeyForWeekDay(state.currentWeekStart, d);
+        const startTimeStr = minutesToTimeStr(roundedMin);
         
-        if (columnStart < todayStart) {
+        if (isDateTimeInPast(columnDateKey, startTimeStr, new Date(), state.timezone)) {
           showToast('Cannot book slots in the past!', 'info');
           return;
         }
         
-        if (columnStart.getTime() === todayStart.getTime()) {
-          const currentMin = today.getHours() * 60 + today.getMinutes();
-          if (roundedMin < currentMin) {
-            showToast('Cannot book slots in the past!', 'info');
-            return;
-          }
-        }
-        
-        const startTimeStr = minutesToTimeStr(roundedMin);
         const endTimeStr = minutesToTimeStr(roundedMin + 60); // 1h duration default
         
         if (state.copiedEvent) {
@@ -900,7 +887,6 @@ function renderWeekView() {
             const duration = copiedEndMin - copiedStartMin;
             
             // Convert clicked start time on this exact display date to GMT
-            const columnDateKey = getDateKeyForWeekDay(state.currentWeekStart, d);
             const gmtDateTime = displayDateTimeToGmt(columnDateKey, startTimeStr, state.timezone);
             const gmtEventDate = gmtDateTime.eventDate;
             const gmtDayIndex = gmtDateTime.dayIndex;
@@ -1105,17 +1091,12 @@ function renderWeekView() {
         .map(slotToDisplay)
         .filter(s => s.dayIndex === d);
         
-      // Filter out past slots
-      const today = new Date();
-      const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      const dateOfColumn = getDateOfIndex(d);
-      const columnStart = new Date(dateOfColumn.getFullYear(), dateOfColumn.getMonth(), dateOfColumn.getDate());
-      
-      if (columnStart < todayStart) {
+      // Filter out past slots in active timezone
+      const nowForCommon = getNowInTimezone(state.timezone);
+      if (columnDateKey < nowForCommon.dateKey) {
         dayCommonSlots = [];
-      } else if (columnStart.getTime() === todayStart.getTime()) {
-        const currentMin = today.getHours() * 60 + today.getMinutes();
-        dayCommonSlots = dayCommonSlots.filter(slot => slot.start >= currentMin);
+      } else if (columnDateKey === nowForCommon.dateKey) {
+        dayCommonSlots = dayCommonSlots.filter(slot => slot.start >= nowForCommon.minutes);
       }
       
       dayCommonSlots.forEach(slot => {
@@ -1385,20 +1366,17 @@ function updateSmartSuggestions() {
   const duration = state.durationMinutes;
   let commonSlots = calculateCommonFreeSlots(duration).map(slotToDisplay);
   
-  // Filter out past slots
-  const today = new Date();
-  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const currentMin = today.getHours() * 60 + today.getMinutes();
+  // Filter out past slots in active timezone
+  const nowDisplay = getNowInTimezone(state.timezone);
   
   commonSlots = commonSlots.filter(slot => {
-    const dateOfColumn = getDateOfIndex(slot.dayIndex);
-    const columnStart = new Date(dateOfColumn.getFullYear(), dateOfColumn.getMonth(), dateOfColumn.getDate());
+    const slotDateKey = getDateKeyForWeekDay(state.currentWeekStart, slot.dayIndex);
     
-    if (columnStart < todayStart) {
+    if (slotDateKey < nowDisplay.dateKey) {
       return false;
     }
-    if (columnStart.getTime() === todayStart.getTime()) {
-      return slot.start >= currentMin;
+    if (slotDateKey === nowDisplay.dateKey) {
+      return slot.start >= nowDisplay.minutes;
     }
     return true;
   });
@@ -1939,8 +1917,8 @@ bookingForm.addEventListener('submit', async (e) => {
   }
   const selectedDateKey = formatDateKey(selectedDate);
 
-  // Prevent booking events in the past
-  if (isDateTimeInPast(selectedDateKey, startTimeStr)) {
+  // Prevent booking events in the past (checked in active timezone)
+  if (isDateTimeInPast(selectedDateKey, startTimeStr, new Date(), state.timezone)) {
     showToast('Cannot book slots in the past!', 'info');
     return;
   }
@@ -2193,6 +2171,8 @@ document.querySelectorAll('.status-btn').forEach(btn => {
     state.userAvailability = statusVal;
     updateUserStatusDot(statusVal);
 
+    let scrollTargetMinutes = null;
+
     if (statusVal === 'busy') {
       const hasActiveNow = state.events.some(event =>
         isQuickBusyEvent(event) && isQuickBusyEventActiveNow(event, state.timezone)
@@ -2206,6 +2186,7 @@ document.querySelectorAll('.status-btn').forEach(btn => {
         }
 
         const liveWindow = computeQuickBusyWindow(state.timezone, new Date(), 120);
+        scrollTargetMinutes = timeToMinutes(liveWindow.displayStartTime);
 
         const { error: createError } = await arctimeCreateEvent({
           user_id: state.userId,
@@ -2230,6 +2211,7 @@ document.querySelectorAll('.status-btn').forEach(btn => {
         await saveEventsToStorage();
         addNotification('My Status: Busy', `Blocked ${startLabel} – ${endLabel} (${state.timezone}) on your calendar.`, 'warning');
       } else {
+        scrollTargetMinutes = getNowInTimezone(state.timezone).minutes;
         await saveEventsToStorage();
       }
     } else {
@@ -2253,6 +2235,13 @@ document.querySelectorAll('.status-btn').forEach(btn => {
     renderCalendar();
     renderSharedEventsWidget();
     updateSmartSuggestions();
+
+    if (scrollTargetMinutes !== null) {
+      const gridScroll = document.querySelector('.calendar-grid-body-scroll');
+      if (gridScroll) {
+        gridScroll.scrollTop = Math.max(0, scrollTargetMinutes - 60);
+      }
+    }
   });
 });
 
@@ -2596,7 +2585,7 @@ async function loadAppData() {
       display_name: fallbackDisplayName,
       username: fallbackUsername,
       avatar_url: 'data:image/png;base64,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',
-      timezone: 'BST'
+      timezone: 'GMT'
     });
     if (createdProfile) {
       profile = createdProfile;
@@ -2607,7 +2596,7 @@ async function loadAppData() {
     state.username = profile.display_name || '';
     state.usernameHandle = profile.username || '';
     state.avatar = normalizeAvatarUrl(profile.avatar_url || state.avatar);
-    state.timezone = profile.timezone || 'BST';
+    state.timezone = profile.timezone || 'GMT';
     state.privacyLevel = profile.privacy_level || 'freebusy';
     if (timezoneSelect) timezoneSelect.value = state.timezone;
   }
@@ -5068,14 +5057,13 @@ document.querySelectorAll('input[name="eventType"]').forEach(radio => {
 const openPersonalBookingBtn = document.getElementById('openPersonalBookingBtn');
 if (openPersonalBookingBtn) {
   openPersonalBookingBtn.addEventListener('click', () => {
-    const today = new Date();
-    const dayOfWeek = (today.getDay() + 6) % 7; // Monday-Sunday (0-6)
+    const nowDisplay = getNowInTimezone(state.timezone);
+    const startMin = Math.min(nowDisplay.minutes, 1425);
+    const endMin = Math.min(1440, startMin + 60);
+    const startTimeStr = minutesToTimeStr(startMin);
+    const endTimeStr = minutesToTimeStr(endMin);
     
-    const currentHour = today.getHours();
-    const startTimeStr = `${currentHour.toString().padStart(2, '0')}:00`;
-    const endTimeStr = `${((currentHour + 1) % 24).toString().padStart(2, '0')}:00`;
-    
-    openBookingModal(dayOfWeek, startTimeStr, endTimeStr, null, formatDateKey(today));
+    openBookingModal(nowDisplay.dayIndex, startTimeStr, endTimeStr, null, nowDisplay.dateKey);
   });
 }
 
@@ -5186,13 +5174,13 @@ function setupMobileAdaptation() {
   const mobileFabBtn = document.getElementById('mobileFabBtn');
   if (mobileFabBtn) {
     mobileFabBtn.addEventListener('click', () => {
-      const today = new Date();
+      const nowDisplay = getNowInTimezone(state.timezone);
       // Use the active day index from mobile state
       const dayOfWeek = mobilePresenter.state.activeDayIndex;
-      
-      const currentHour = today.getHours();
-      const startTimeStr = `${currentHour.toString().padStart(2, '0')}:00`;
-      const endTimeStr = `${((currentHour + 1) % 24).toString().padStart(2, '0')}:00`;
+      const startMin = Math.min(nowDisplay.minutes, 1425);
+      const endMin = Math.min(1440, startMin + 60);
+      const startTimeStr = minutesToTimeStr(startMin);
+      const endTimeStr = minutesToTimeStr(endMin);
       
       openBookingModal(dayOfWeek, startTimeStr, endTimeStr);
     });

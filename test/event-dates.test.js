@@ -85,13 +85,22 @@ test('getDateKeyForWeekDay and addDaysToDateKey handle week transitions accurate
   assert.equal(addDaysToDateKey('2026-12-31', 1), '2027-01-01');
 });
 
-test('isDateTimeInPast compares exact calendar dates and times', () => {
-  const now = new Date(2026, 11, 7, 15, 30, 0); // Dec 7, 2026 15:30
+test('isDateTimeInPast compares exact calendar dates and times (including explicit GMT/BST timezone)', () => {
+  const now = new Date(2026, 11, 7, 15, 30, 0); // Dec 7, 2026 15:30 local
   assert.equal(isDateTimeInPast('2026-12-06', '23:00', now), true);
   assert.equal(isDateTimeInPast('2026-12-07', '15:00', now), true);
   assert.equal(isDateTimeInPast('2026-12-07', '16:00', now), false);
   assert.equal(isDateTimeInPast('2026-12-08', '08:00', now), false);
   assert.equal(isDateTimeInPast('2027-01-01', '00:00', now), false);
+
+  // Explicit UTC instant: 2026-12-14T20:50:00Z -> 20:50 GMT, 21:50 BST
+  const utcEvening = new Date('2026-12-14T20:50:00Z');
+  assert.equal(isDateTimeInPast('2026-12-14', '20:49', utcEvening, 'GMT'), true);
+  assert.equal(isDateTimeInPast('2026-12-14', '20:50', utcEvening, 'GMT'), false);
+  assert.equal(isDateTimeInPast('2026-12-14', '21:15', utcEvening, 'GMT'), false);
+  // In BST (21:50), 21:15 is in the past while 21:50 is not
+  assert.equal(isDateTimeInPast('2026-12-14', '21:15', utcEvening, 'BST'), true);
+  assert.equal(isDateTimeInPast('2026-12-14', '21:50', utcEvening, 'BST'), false);
 });
 
 test('migration.sql adds and backfills event_date column on public.events', async () => {

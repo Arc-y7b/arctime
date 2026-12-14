@@ -169,9 +169,19 @@ export function displayDateTimeToGmt(eventDateKey, timeStr, timezone) {
   };
 }
 
-export function isDateTimeInPast(dateKey, startTimeStr, now = new Date()) {
+export function isDateTimeInPast(dateKey, startTimeStr, now = new Date(), timezone = null) {
   const selected = parseDateKey(dateKey);
   if (!selected) return false;
+
+  if (timezone) {
+    const nowInTz = getNowInTimezone(timezone, now);
+    const selectedKey = formatDateKey(selected);
+    if (selectedKey < nowInTz.dateKey) return true;
+    if (selectedKey === nowInTz.dateKey) {
+      return parseTimeToMinutes(startTimeStr) < nowInTz.minutes;
+    }
+    return false;
+  }
 
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (selected < todayStart) return true;
@@ -187,7 +197,7 @@ export function isDateTimeInPast(dateKey, startTimeStr, now = new Date()) {
  * Returns the real current dateKey, weekday index, minutes-since-midnight, and HH:MM
  * in the active ArcTime timezone ('GMT' = UTC+0, 'BST' = UTC+1).
  */
-export function getNowInTimezone(timezone = 'BST', now = new Date()) {
+export function getNowInTimezone(timezone = 'GMT', now = new Date()) {
   const offsetMinutes = timezone === 'GMT' ? 0 : 60;
   const shifted = new Date(now.getTime() + offsetMinutes * 60000);
   const year = shifted.getUTCFullYear();
@@ -207,7 +217,7 @@ export function getNowInTimezone(timezone = 'BST', now = new Date()) {
  * Computes a live Quick-Busy block starting at the exact current real time
  * (default 2 hours, clamped cleanly before midnight in GMT).
  */
-export function computeQuickBusyWindow(timezone = 'BST', now = new Date(), durationMinutes = 120) {
+export function computeQuickBusyWindow(timezone = 'GMT', now = new Date(), durationMinutes = 120) {
   const gmtNow = getNowInTimezone('GMT', now);
   const startMinGmt = Math.min(gmtNow.minutes, 1425); // ensure at least 15m before midnight
   const endMinGmt = Math.min(1440, startMinGmt + Math.max(15, durationMinutes));
@@ -229,7 +239,7 @@ export function computeQuickBusyWindow(timezone = 'BST', now = new Date(), durat
 /**
  * Returns true if a stored GMT quick-busy event covers the real current time right now.
  */
-export function isQuickBusyEventActiveNow(event, timezone = 'BST', now = new Date()) {
+export function isQuickBusyEventActiveNow(event, timezone = 'GMT', now = new Date()) {
   if (!event) return false;
   const nowDisplay = getNowInTimezone(timezone, now);
   const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, timezone);
