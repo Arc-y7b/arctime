@@ -25,7 +25,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Supabase JS SDK -->
   <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=3.15">
+  <link rel="stylesheet" href="style.css?v=3.16">
 </head>
 <body class="dark-mode">
   <div class="wallpaper-background-layer" id="wallpaperBgLayer"></div>
@@ -528,10 +528,34 @@
             </article>
             <article class="premium-feature-card">
               <div class="premium-feature-icon green"><i data-lucide="shield-check" aria-hidden="true"></i></div>
-              <h3>Stripe-Ready Architecture</h3>
-              <p id="premiumFriendsSummaryText">See which of your friends already have Premium. Ready to switch from Preview Mode to real £5/mo Stripe card billing as soon as your bank account is connected.</p>
+              <h3>Secure Stripe Billing</h3>
+              <p id="premiumFriendsSummaryText">See which of your friends already have Premium. Powered by Stripe Checkout &amp; Customer Portal for £5/month GBP.</p>
             </article>
           </div>
+
+          <!-- Admin-Only Complimentary Premium Manager (hidden unless profile.is_admin = true) -->
+          <section class="premium-admin-panel" id="premiumAdminPanel" style="display: none;" aria-label="ArcTime Admin Panel">
+            <div class="premium-admin-header">
+              <div>
+                <div class="premium-eyebrow" style="color: #a78bfa;">
+                  <i data-lucide="shield" aria-hidden="true"></i>
+                  <span>ADMIN CONTROLS</span>
+                </div>
+                <h3>Complimentary Premium Accounts</h3>
+                <p>Grant or revoke complimentary Premium access (for demo or team accounts) without Stripe billing.</p>
+              </div>
+              <span class="admin-pill-badge">ADMIN</span>
+            </div>
+            <form id="adminGrantPremiumForm" class="admin-grant-form">
+              <input type="text" id="adminGrantUsernameInput" class="form-input" placeholder="Enter @username (e.g. archub)" autocomplete="off" required>
+              <button type="submit" class="premium-cta-btn" id="adminGrantPremiumBtn">
+                <i data-lucide="crown" style="width: 14px; height: 14px;"></i> Grant Premium
+              </button>
+            </form>
+            <div class="admin-users-list" id="adminComplimentaryUsersList">
+              <!-- Populated for admins via admin_list_complimentary_users() -->
+            </div>
+          </section>
         </div>
       </section>
       <!-- Settings Tab Container for Mobile -->
@@ -1112,7 +1136,7 @@
     </button>
   </div>
 
-  <script src="supabase.js?v=3.7"></script>
-  <script type="module" src="app.js?v=3.14"></script>
+  <script src="supabase.js?v=3.8"></script>
+  <script type="module" src="app.js?v=3.15"></script>
 </body>
 </html>

@@ -14,6 +14,7 @@ import {
 import {
   formatGbpPrice,
   isSubscriptionActive,
+  isComplimentarySubscription,
   isProfilePremium,
   canViewEventPeriods,
   partitionFriendsByPremium,
@@ -21,7 +22,7 @@ import {
   convertPeriodsToDisplay,
   convertPeriodsToGmt,
   findActivePeriod
-} from './premium.js?v=1.0';
+} from './premium.js?v=1.1';
 
 /**
  * ARCTIME CLIENT ENGINE
@@ -90,14 +91,15 @@ const state = {
   chatMessagesOffset: 0,
   chatHasMoreMessages: false,
 
-  // ArcTime Premium (£5/month)
+  // ArcTime Premium (£5/month) & Admin
   subscription: null,
   isPremium: false,
+  isAdmin: false,
   premiumSchemaMissing: false
 };
 
 function isCurrentUserPremium() {
-  return Boolean(state.isPremium || isSubscriptionActive(state.subscription));
+  return Boolean(state.isAdmin || state.isPremium || isSubscriptionActive(state.subscription));
 }
 
 function getEventOwnerMeta(event) {
@@ -2523,11 +2525,12 @@ async function loadAppData() {
     if (timezoneSelect) timezoneSelect.value = state.timezone;
   }
   
-  // Load Premium subscription status (must happen before loading periods & group chats)
+  // Load Premium subscription & Admin status (must happen before loading periods & group chats)
   const subResult = await arctimeGetMySubscription(session.user.id);
   state.subscription = subResult.data || null;
   state.premiumSchemaMissing = Boolean(subResult.schemaMissing);
-  state.isPremium = isSubscriptionActive(state.subscription) || isProfilePremium(profile);
+  state.isAdmin = Boolean(profile?.is_admin);
+  state.isPremium = state.isAdmin || isSubscriptionActive(state.subscription) || isProfilePremium(profile);
 
   // Load events (RLS returns own + friends' events) + Premium periods
   const eventsResult = await arctimeGetEvents(0, 6);
@@ -2653,18 +2656,30 @@ function renderUserProfileBadge() {
   if (isCurrentUserPremium()) {
     const badge = document.createElement('span');
     badge.className = 'premium-crown-badge';
-    badge.title = 'ArcTime Premium Active (£5/mo)';
+    badge.title = state.isAdmin ? 'ArcTime Admin & Premium' : 'ArcTime Premium Active (£5/mo)';
     badge.innerHTML = '<i data-lucide="crown" style="width: 13px; height: 13px;"></i>';
     userProfileName.appendChild(badge);
+  }
+  if (state.isAdmin) {
+    const adminPill = document.createElement('span');
+    adminPill.className = 'admin-pill-badge';
+    adminPill.textContent = 'ADMIN';
+    userProfileName.appendChild(adminPill);
   }
 }
 
 async function refreshSubscriptionAndPremiumData() {
   if (!state.userId) return;
-  const subResult = await arctimeGetMySubscription(state.userId);
+  const [subResult, profileResult] = await Promise.all([
+    arctimeGetMySubscription(state.userId),
+    arctimeGetProfile(state.userId)
+  ]);
   state.subscription = subResult.data || null;
   state.premiumSchemaMissing = Boolean(subResult.schemaMissing);
-  state.isPremium = isSubscriptionActive(state.subscription);
+  if (profileResult?.data) {
+    state.isAdmin = Boolean(profileResult.data.is_admin);
+  }
+  state.isPremium = state.isAdmin || isSubscriptionActive(state.subscription) || isProfilePremium(profileResult?.data);
 
   const friendsResult = await arctimeGetFriends(state.userId);
   if (!friendsResult.error && friendsResult.data) {
@@ -3882,6 +3897,7 @@ function renderPremiumView() {
 
   const sub = state.subscription;
   const active = isCurrentUserPremium();
+  const isComplimentary = state.isAdmin || isComplimentarySubscription(sub);
   const renewalDateStr = sub?.current_period_end
     ? new Date(sub.current_period_end).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
     : '';
@@ -3891,6 +3907,12 @@ function renderPremiumView() {
   if (state.premiumSchemaMissing) {
     statusBanner.classList.add('expired');
     statusBanner.innerHTML = '<strong>Database setup needed</strong><span>Run <code>premium-migration.sql</code> in your Supabase SQL Editor to enable £5/month subscriptions, group chats, and period schedules.</span>';
+  } else if (state.isAdmin) {
+    statusBanner.classList.add('active');
+    statusBanner.innerHTML = '<strong>ArcTime Admin &amp; Premium Active</strong><span>Permanent complimentary owner access — full Premium Group Chats, Blocked-Time Periods, and Admin controls enabled.</span>';
+  } else if (isComplimentary) {
+    statusBanner.classList.add('active');
+    statusBanner.innerHTML = '<strong>ArcTime Premium Active (Complimentary)</strong><span>Permanent complimentary Premium access granted for this account — no Stripe billing required.</span>';
   } else if (active) {
     statusBanner.classList.add('active');
     const cancelNote = sub?.cancel_at_period_end
@@ -3912,14 +3934,14 @@ function renderPremiumView() {
   }
 
   if (manageActions) {
-    manageActions.style.display = active ? 'flex' : 'none';
+    manageActions.style.display = active && !isComplimentary ? 'flex' : 'none';
   }
   if (cancelBtn) {
-    cancelBtn.style.display = active && !sub?.cancel_at_period_end ? 'block' : 'none';
+    cancelBtn.style.display = active && !isComplimentary && !sub?.cancel_at_period_end ? 'block' : 'none';
     cancelBtn.textContent = billingMode === 'stripe' ? 'Manage Billing in Stripe' : 'Cancel at Period End';
   }
   if (simulateExpireBtn) {
-    simulateExpireBtn.style.display = active && billingMode === 'preview' ? 'block' : 'none';
+    simulateExpireBtn.style.display = active && !isComplimentary && billingMode === 'preview' ? 'block' : 'none';
   }
 
   if (friendsSummary) {
@@ -3927,11 +3949,113 @@ function renderPremiumView() {
     const totalFriends = state.friendsData.length;
     friendsSummary.textContent = totalFriends > 0
       ? `${premiumFriends.length} of your ${totalFriends} friend${totalFriends === 1 ? '' : 's'} currently have ArcTime Premium and can join your group chats & view your period schedules.`
-      : 'Add friends to see who has ArcTime Premium. Ready to switch to real £5/mo Stripe card billing as soon as your bank account is connected.';
+      : 'Add friends to see who has ArcTime Premium. Powered by Stripe Checkout & Customer Portal for £5/month GBP.';
   }
 
+  renderPremiumAdminPanel();
   reloadIcons();
 }
+
+async function renderPremiumAdminPanel() {
+  const panel = document.getElementById('premiumAdminPanel');
+  const list = document.getElementById('adminComplimentaryUsersList');
+  if (!panel || !list) return;
+
+  if (!state.isAdmin) {
+    panel.style.display = 'none';
+    return;
+  }
+
+  panel.style.display = 'flex';
+  const { data: users, error } = await arctimeAdminListComplimentaryUsers();
+  if (error) {
+    list.innerHTML = '<p style="font-size: 12px; color: var(--text-muted); margin: 0;">Run <code>admin-launch-migration.sql</code> in Supabase to enable Admin controls.</p>';
+    return;
+  }
+
+  list.replaceChildren();
+  if (!users || users.length === 0) {
+    const empty = document.createElement('p');
+    empty.style.fontSize = '12px';
+    empty.style.color = 'var(--text-muted)';
+    empty.style.margin = '0';
+    empty.textContent = 'No complimentary Premium accounts yet.';
+    list.appendChild(empty);
+    return;
+  }
+
+  users.forEach((u) => {
+    const row = document.createElement('div');
+    row.className = 'admin-user-row';
+
+    const meta = document.createElement('div');
+    meta.className = 'admin-user-meta';
+    const nameEl = document.createElement('strong');
+    nameEl.textContent = u.display_name || u.username;
+    const handleEl = document.createElement('span');
+    handleEl.style.color = 'var(--text-muted)';
+    handleEl.textContent = `@${u.username}`;
+    meta.append(nameEl, handleEl);
+
+    if (u.is_admin) {
+      const pill = document.createElement('span');
+      pill.className = 'admin-pill-badge';
+      pill.textContent = 'ADMIN';
+      meta.appendChild(pill);
+    } else {
+      const pill = document.createElement('span');
+      pill.className = 'premium-pill-mini';
+      pill.textContent = 'COMPLIMENTARY';
+      meta.appendChild(pill);
+    }
+
+    row.appendChild(meta);
+
+    if (!u.is_admin) {
+      const revokeBtn = document.createElement('button');
+      revokeBtn.type = 'button';
+      revokeBtn.className = 'admin-revoke-btn';
+      revokeBtn.textContent = 'Revoke';
+      revokeBtn.addEventListener('click', async () => {
+        revokeBtn.disabled = true;
+        const { error: revErr } = await arctimeAdminSetComplimentaryPremium(u.username, false);
+        if (revErr) {
+          showToast('Failed to revoke: ' + revErr.message, 'info');
+          revokeBtn.disabled = false;
+          return;
+        }
+        showToast(`Revoked complimentary Premium from @${u.username}.`, 'info');
+        await renderPremiumAdminPanel();
+      });
+      row.appendChild(revokeBtn);
+    }
+
+    list.appendChild(row);
+  });
+}
+
+document.getElementById('adminGrantPremiumForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!state.isAdmin) return;
+  const input = document.getElementById('adminGrantUsernameInput');
+  const btn = document.getElementById('adminGrantPremiumBtn');
+  const handle = input?.value?.trim() || '';
+  if (!handle) return;
+
+  if (btn) btn.disabled = true;
+  try {
+    const { error } = await arctimeAdminSetComplimentaryPremium(handle, true);
+    if (error) {
+      showToast(error.message, 'info');
+      return;
+    }
+    if (input) input.value = '';
+    showToast(`Granted complimentary Premium to @${handle.replace(/^@+/, '')}!`, 'success');
+    await refreshSubscriptionAndPremiumData();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
 
 function openPremiumCheckoutModal() {
   const modal = document.getElementById('premiumCheckoutModal');

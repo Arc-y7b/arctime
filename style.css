@@ -3696,3 +3696,104 @@ body {
     grid-column: 1 / -1;
   }
 }
+
+
+/* Admin Pill Badge & Admin Complimentary Panel */
+.admin-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(139, 92, 246, 0.2);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.premium-admin-panel {
+  padding: 22px 24px;
+  border-radius: 18px;
+  background: rgba(16, 20, 34, 0.85);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.premium-admin-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.premium-admin-header h3 {
+  margin: 4px 0 4px 0;
+  font-size: 17px;
+  color: var(--text-primary);
+}
+
+.premium-admin-header p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.admin-grant-form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.admin-grant-form input {
+  flex: 1;
+}
+
+.admin-users-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+}
+
+.admin-user-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-revoke-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 767px) {
+  .is-mobile .admin-grant-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

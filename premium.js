@@ -20,8 +20,17 @@ export function isSubscriptionActive(subscription, now = new Date()) {
   return Number.isFinite(endMs) && endMs > now.getTime();
 }
 
+export function isComplimentarySubscription(subscription, now = new Date()) {
+  return Boolean(
+    subscription &&
+    subscription.provider === 'complimentary' &&
+    isSubscriptionActive(subscription, now)
+  );
+}
+
 export function isProfilePremium(profile, now = new Date()) {
   if (!profile) return false;
+  if (profile.is_admin === true) return true;
   if (profile.isPremium === true && !profile.premium_until) return true;
   const untilMs = Date.parse(profile.premium_until || '');
   return Number.isFinite(untilMs) && untilMs > now.getTime();

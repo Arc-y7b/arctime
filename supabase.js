@@ -354,13 +354,13 @@ async function arctimeGetFriends(userId) {
     .from('friendships')
     .select(`
       user_id_1, user_id_2,
-      profile1:profiles!friendships_user_id_1_fkey(id, username, display_name, avatar_url, premium_until, privacy_level),
-      profile2:profiles!friendships_user_id_2_fkey(id, username, display_name, avatar_url, premium_until, privacy_level)
+      profile1:profiles!friendships_user_id_1_fkey(id, username, display_name, avatar_url, premium_until, privacy_level, is_admin),
+      profile2:profiles!friendships_user_id_2_fkey(id, username, display_name, avatar_url, premium_until, privacy_level, is_admin)
     `)
     .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`);
 
-  // Graceful fallback if premium-migration.sql hasn't been applied yet
-  if (error && /premium_until|privacy_level/i.test(error.message || '')) {
+  // Graceful fallback if premium-migration.sql or admin-launch-migration.sql hasn't been applied yet
+  if (error && /premium_until|privacy_level|is_admin/i.test(error.message || '')) {
     const fallback = await sb
       .from('friendships')
       .select(`
@@ -478,6 +478,20 @@ async function arctimeCancelPremiumSubscription(returnUrl) {
 async function arctimeExpirePreviewPremium() {
   const { data, error } = await sb.rpc('expire_preview_premium');
   return { data, error };
+}
+
+async function arctimeAdminSetComplimentaryPremium(targetUsername, enablePremium = true) {
+  const cleanUsername = String(targetUsername || '').trim().toLowerCase().replace(/^@+/, '');
+  const { data, error } = await sb.rpc('admin_set_complimentary_premium', {
+    target_username: cleanUsername,
+    enable_premium: Boolean(enablePremium)
+  });
+  return { data, error };
+}
+
+async function arctimeAdminListComplimentaryUsers() {
+  const { data, error } = await sb.rpc('admin_list_complimentary_users');
+  return { data: data || [], error };
 }
 
 // ============================================================

@@ -6,6 +6,7 @@ import {
   PREMIUM_PRICE_GBP_PENCE,
   formatGbpPrice,
   isSubscriptionActive,
+  isComplimentarySubscription,
   isProfilePremium,
   canViewEventPeriods,
   partitionFriendsByPremium,
@@ -38,6 +39,16 @@ test('Premium pricing and active subscription checks work as expected', () => {
   assert.equal(isProfilePremium({ premium_until: '2027-01-13T12:00:00Z' }, now), true);
   assert.equal(isProfilePremium({ premium_until: '2026-12-01T00:00:00Z' }, now), false);
   assert.equal(isProfilePremium({ premium_until: null }, now), false);
+  assert.equal(isProfilePremium({ is_admin: true, premium_until: null }, now), true);
+
+  assert.equal(
+    isComplimentarySubscription({ provider: 'complimentary', status: 'active', current_period_end: '2099-12-31T23:59:59Z' }, now),
+    true
+  );
+  assert.equal(
+    isComplimentarySubscription({ provider: 'stripe', status: 'active', current_period_end: '2027-01-13T12:00:00Z' }, now),
+    false
+  );
 });
 
 test('canViewEventPeriods enforces strict Premium-to-Premium visibility and respects Private privacy', () => {
@@ -222,4 +233,39 @@ test('MobileCalendarState accepts the dedicated premium tab', () => {
   const mobileState = new MobileCalendarState(new Date(2026, 11, 13));
   mobileState.switchTab('premium');
   assert.equal(mobileState.activeTab, 'premium');
+});
+
+test('admin-launch-migration.sql drops preview RPCs, protects is_admin, and grants arc_y7b & archub complimentary Premium', async () => {
+  const sql = await readFile(new URL('../admin-launch-migration.sql', import.meta.url), 'utf8');
+
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false/);
+  assert.match(sql, /NEW\.is_admin IS DISTINCT FROM OLD\.is_admin/);
+  assert.match(sql, /CHECK \(provider IN \('preview', 'stripe', 'complimentary'\)\)/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.is_user_admin\(target_user_id UUID\)/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.admin_set_complimentary_premium\(/);
+  assert.match(sql, /DROP FUNCTION IF EXISTS public\.activate_preview_premium\(\);/);
+  assert.match(sql, /DROP FUNCTION IF EXISTS public\.cancel_preview_premium\(\);/);
+  assert.match(sql, /DROP FUNCTION IF EXISTS public\.expire_preview_premium\(\);/);
+  assert.match(sql, /thisisaarav006@gmail\.com/);
+  assert.match(sql, /'archub'/);
+});
+
+test('arctimeAdminSetComplimentaryPremium normalizes handle and calls admin RPC', async () => {
+  const rpcCalls = [];
+  const client = {
+    rpc(name, params) {
+      rpcCalls.push({ name, params });
+      return Promise.resolve({ data: [{ username: 'archub', provider: 'complimentary', status: 'active' }], error: null });
+    }
+  };
+  const window = { supabase: { createClient: () => client } };
+  const source = await readFile(new URL('../supabase.js', import.meta.url), 'utf8');
+  const context = { window };
+  runInNewContext(source, context);
+
+  const res = await context.arctimeAdminSetComplimentaryPremium('  @Archub  ', true);
+  assert.equal(res.error, null);
+  assert.equal(rpcCalls[0].name, 'admin_set_complimentary_premium');
+  assert.equal(rpcCalls[0].params.target_username, 'archub');
+  assert.equal(rpcCalls[0].params.enable_premium, true);
 });
