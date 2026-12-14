@@ -243,6 +243,8 @@ test('admin-launch-migration.sql drops preview RPCs, protects is_admin, and gran
   assert.match(sql, /CHECK \(provider IN \('preview', 'stripe', 'complimentary'\)\)/);
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.is_user_admin\(target_user_id UUID\)/);
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.admin_set_complimentary_premium\(/);
+  assert.match(sql, /#variable_conflict use_column/);
+  assert.match(sql, /ON CONFLICT ON CONSTRAINT subscriptions_pkey DO UPDATE SET/);
   assert.match(sql, /DROP FUNCTION IF EXISTS public\.activate_preview_premium\(\);/);
   assert.match(sql, /DROP FUNCTION IF EXISTS public\.cancel_preview_premium\(\);/);
   assert.match(sql, /DROP FUNCTION IF EXISTS public\.expire_preview_premium\(\);/);

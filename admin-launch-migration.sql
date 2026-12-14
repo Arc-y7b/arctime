@@ -104,6 +104,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+#variable_conflict use_column
 DECLARE
   caller_id UUID := auth.uid();
   clean_handle TEXT := lower(regexp_replace(trim(coalesce(target_username, '')), '^@+', ''));
@@ -159,7 +160,7 @@ BEGIN
       false,
       now()
     )
-    ON CONFLICT (user_id) DO UPDATE SET
+    ON CONFLICT ON CONSTRAINT subscriptions_pkey DO UPDATE SET
       plan = 'premium_monthly',
       status = 'active',
       price_gbp_pence = 500,
@@ -210,6 +211,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+#variable_conflict use_column
 DECLARE
   caller_id UUID := auth.uid();
 BEGIN
@@ -291,7 +293,7 @@ BEGIN
       NULL, NULL,
       now(), TIMESTAMPTZ '2099-12-31 23:59:59+00', false, now()
     )
-    ON CONFLICT (user_id) DO UPDATE SET
+    ON CONFLICT ON CONSTRAINT subscriptions_pkey DO UPDATE SET
       status = 'active',
       provider = 'complimentary',
       stripe_customer_id = NULL,
@@ -324,7 +326,7 @@ BEGIN
       NULL, NULL,
       now(), TIMESTAMPTZ '2099-12-31 23:59:59+00', false, now()
     )
-    ON CONFLICT (user_id) DO UPDATE SET
+    ON CONFLICT ON CONSTRAINT subscriptions_pkey DO UPDATE SET
       status = 'active',
       provider = 'complimentary',
       stripe_customer_id = NULL,
