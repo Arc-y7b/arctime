@@ -15,6 +15,10 @@ import {
   isQuickBusyEventActiveNow
 } from './event-dates.js?v=1.2';
 import {
+  validateSignupEmailFormat,
+  isEmailNotConfirmedError
+} from './email-validation.js?v=1.0';
+import {
   formatGbpPrice,
   isSubscriptionActive,
   isComplimentarySubscription,
@@ -2351,18 +2355,131 @@ todayBtn.addEventListener('click', () => {
 
 const authOverlay = document.getElementById('authOverlay');
 const authCard = document.getElementById('authCard');
+let pendingVerificationEmail = '';
+let resendCooldownTimer = null;
+
+function startResendCooldown(seconds = 60) {
+  const resendBtn = document.getElementById('resendVerificationBtn');
+  if (!resendBtn) return;
+  if (resendCooldownTimer) clearInterval(resendCooldownTimer);
+  let remaining = seconds;
+  resendBtn.disabled = true;
+  resendBtn.textContent = `Resend Verification Email (${remaining}s)`;
+  resendCooldownTimer = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearInterval(resendCooldownTimer);
+      resendCooldownTimer = null;
+      resendBtn.disabled = false;
+      resendBtn.textContent = 'Resend Verification Email';
+    } else {
+      resendBtn.textContent = `Resend Verification Email (${remaining}s)`;
+    }
+  }, 1000);
+}
+
+function showVerifyEmailPanel(email, options = {}) {
+  pendingVerificationEmail = String(email || '').trim().toLowerCase();
+  const authTabs = document.querySelector('.auth-tabs');
+  const loginForm = document.getElementById('loginForm');
+  const signupForm = document.getElementById('signupForm');
+  const verifyPanel = document.getElementById('verifyEmailPanel');
+  const emailDisplay = document.getElementById('verifyEmailAddress');
+  const verifyErr = document.getElementById('verifyEmailError');
+  const verifyOk = document.getElementById('verifyEmailSuccess');
+
+  if (authTabs) authTabs.style.display = 'none';
+  if (loginForm) loginForm.style.display = 'none';
+  if (signupForm) signupForm.style.display = 'none';
+  if (verifyPanel) verifyPanel.style.display = 'flex';
+  if (emailDisplay) emailDisplay.textContent = pendingVerificationEmail;
+  if (verifyErr) verifyErr.style.display = 'none';
+  if (verifyOk) {
+    if (options.successMessage) {
+      verifyOk.textContent = options.successMessage;
+      verifyOk.style.display = 'block';
+    } else {
+      verifyOk.style.display = 'none';
+    }
+  }
+  if (options.startCooldown) {
+    startResendCooldown(60);
+  }
+  reloadIcons();
+}
+
+function hideVerifyEmailPanel() {
+  const authTabs = document.querySelector('.auth-tabs');
+  const verifyPanel = document.getElementById('verifyEmailPanel');
+  if (authTabs) authTabs.style.display = 'flex';
+  if (verifyPanel) verifyPanel.style.display = 'none';
+}
 
 // Tab switching
 document.getElementById('authTabLogin').addEventListener('click', () => switchAuthTab('login'));
 document.getElementById('authTabSignup').addEventListener('click', () => switchAuthTab('signup'));
 
 function switchAuthTab(mode) {
+  hideVerifyEmailPanel();
   document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
   document.getElementById(mode === 'login' ? 'authTabLogin' : 'authTabSignup').classList.add('active');
   document.getElementById('loginForm').style.display = mode === 'login' ? 'block' : 'none';
   document.getElementById('signupForm').style.display = mode === 'signup' ? 'block' : 'none';
   document.getElementById('loginError').style.display = 'none';
   document.getElementById('signupError').style.display = 'none';
+  const loginResendBtn = document.getElementById('loginResendVerifyBtn');
+  if (loginResendBtn) loginResendBtn.style.display = 'none';
+}
+
+const backToLoginFromVerifyBtn = document.getElementById('backToLoginFromVerifyBtn');
+if (backToLoginFromVerifyBtn) {
+  backToLoginFromVerifyBtn.addEventListener('click', () => {
+    switchAuthTab('login');
+    const loginEmailInput = document.getElementById('loginEmail');
+    if (loginEmailInput && pendingVerificationEmail) {
+      loginEmailInput.value = pendingVerificationEmail;
+    }
+  });
+}
+
+const resendVerificationBtn = document.getElementById('resendVerificationBtn');
+if (resendVerificationBtn) {
+  resendVerificationBtn.addEventListener('click', async () => {
+    if (!pendingVerificationEmail) return;
+    const verifyErr = document.getElementById('verifyEmailError');
+    const verifyOk = document.getElementById('verifyEmailSuccess');
+    if (verifyErr) verifyErr.style.display = 'none';
+    if (verifyOk) verifyOk.style.display = 'none';
+
+    resendVerificationBtn.disabled = true;
+    resendVerificationBtn.textContent = 'Sending...';
+    const { error } = await arctimeResendVerificationEmail(pendingVerificationEmail);
+    if (error) {
+      if (verifyErr) {
+        verifyErr.textContent = error.message || 'Could not resend verification email right now. Please wait a moment and try again.';
+        verifyErr.style.display = 'block';
+      }
+      resendVerificationBtn.disabled = false;
+      resendVerificationBtn.textContent = 'Resend Verification Email';
+      return;
+    }
+
+    if (verifyOk) {
+      verifyOk.textContent = 'Verification email resent! Please check your inbox and Spam/Junk folder.';
+      verifyOk.style.display = 'block';
+    }
+    startResendCooldown(60);
+  });
+}
+
+const loginResendVerifyBtn = document.getElementById('loginResendVerifyBtn');
+if (loginResendVerifyBtn) {
+  loginResendVerifyBtn.addEventListener('click', () => {
+    const email = pendingVerificationEmail || document.getElementById('loginEmail').value.trim();
+    if (email) {
+      showVerifyEmailPanel(email);
+    }
+  });
 }
 
 // Login form
@@ -2372,13 +2489,22 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
   const password = document.getElementById('loginPassword').value;
   const errorEl = document.getElementById('loginError');
   const loginBtn = document.getElementById('loginBtn');
+  const resendLinkBtn = document.getElementById('loginResendVerifyBtn');
   errorEl.style.display = 'none';
+  if (resendLinkBtn) resendLinkBtn.style.display = 'none';
 
   loginBtn.disabled = true;
   loginBtn.textContent = 'Signing in...';
   try {
     const { error } = await arctimeSignIn(email, password);
     if (error) {
+      if (isEmailNotConfirmedError(error)) {
+        pendingVerificationEmail = email.toLowerCase();
+        errorEl.textContent = 'Please verify your email address before signing in. Check your inbox for the confirmation link.';
+        errorEl.style.display = 'block';
+        if (resendLinkBtn) resendLinkBtn.style.display = 'inline-block';
+        return;
+      }
       errorEl.textContent = error.message;
       errorEl.style.display = 'block';
       return;
@@ -2395,13 +2521,22 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 // Signup form
 document.getElementById('signupForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const email = document.getElementById('signupEmail').value.trim();
+  const rawEmail = document.getElementById('signupEmail').value.trim();
   const password = document.getElementById('signupPassword').value;
   const displayName = document.getElementById('signupDisplayName').value.trim();
   const username = document.getElementById('signupUsername').value.trim().toLowerCase().replace(/^@+/, '');
   const errorEl = document.getElementById('signupError');
   const signupBtn = document.getElementById('signupBtn');
   errorEl.style.display = 'none';
+
+  // Layer 1: strict email syntax, typo, fake-domain, and disposable-provider check
+  const emailCheck = validateSignupEmailFormat(rawEmail);
+  if (!emailCheck.valid) {
+    errorEl.textContent = emailCheck.reason;
+    errorEl.style.display = 'block';
+    return;
+  }
+  const email = emailCheck.email;
 
   if (!displayName) {
     errorEl.textContent = 'Display name is required';
@@ -2416,9 +2551,19 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
   }
 
   signupBtn.disabled = true;
-  signupBtn.textContent = 'Creating account...';
+  signupBtn.textContent = 'Verifying email...';
 
   try {
+    // Layer 2: live DNS MX check to verify the email domain actually exists & receives mail
+    const { data: domainCheck } = await arctimeVerifyEmailDomain(email);
+    if (domainCheck && domainCheck.valid === false) {
+      errorEl.textContent = domainCheck.reason || 'We could not recognise this email domain. Please enter a real email address.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    signupBtn.textContent = 'Creating account...';
+
     // Check username availability first so taken usernames show a clear message
     const { data: existingProfile } = await arctimeGetProfileByUsername(username);
     if (existingProfile) {
@@ -2427,6 +2572,7 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
       return;
     }
 
+    // Layer 3: Supabase Auth signup requires real inbox verification before a session is issued
     const { data, error } = await arctimeSignUp(email, password, displayName, username);
 
     if (error) {
@@ -2442,24 +2588,16 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
       return;
     }
 
-    // Enter the app immediately when a session is returned on signup
+    // Enter the app immediately only if Supabase returned a verified session
     if (data && data.session) {
       showToast('Account created! Logging you in...', 'success');
       await loadAppData();
       return;
     }
 
-    // If no session was returned directly (e.g. email confirmation toggle is still enabled
-    // while the DB trigger auto-confirms email_confirmed_at), sign in right away
-    const { data: signInData, error: signInError } = await arctimeSignIn(email, password);
-    if (!signInError && signInData && signInData.session) {
-      showToast('Account created! Logging you in...', 'success');
-      await loadAppData();
-      return;
-    }
-
-    errorEl.textContent = signInError?.message || 'Account created, but automatic sign-in is blocked by email confirmation settings.';
-    errorEl.style.display = 'block';
+    // Account created pending email verification — user MUST confirm their real inbox first
+    showVerifyEmailPanel(email, { startCooldown: true });
+    showToast('Verification email sent! Please check your inbox.', 'info');
   } finally {
     signupBtn.disabled = false;
     signupBtn.textContent = 'Create Account';
@@ -2899,10 +3037,49 @@ function saveRequestsToStorage() {
 // -------------------------------------------------------------
 // 8. SYSTEM INITIALIZATION
 // -------------------------------------------------------------
+let authStateListenerRegistered = false;
+
 function init() {
   document.getElementById('loadingScreen').classList.remove('hidden');
   authOverlay.classList.add('hidden');
-  
+
+  const rawHash = window.location.hash || '';
+  const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
+  const searchParams = new URLSearchParams(window.location.search);
+  const authErrorDesc = hashParams.get('error_description') || searchParams.get('error_description');
+  const isVerificationReturn =
+    hashParams.get('type') === 'signup' ||
+    hashParams.has('access_token') ||
+    searchParams.has('code');
+
+  if (authErrorDesc) {
+    const loginErrorEl = document.getElementById('loginError');
+    if (loginErrorEl) {
+      loginErrorEl.textContent = authErrorDesc.replace(/\+/g, ' ');
+      loginErrorEl.style.display = 'block';
+    }
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  if (!authStateListenerRegistered && typeof arctimeOnAuth === 'function') {
+    authStateListenerRegistered = true;
+    arctimeOnAuth((event, session) => {
+      if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && session) {
+        if (window.location.hash.includes('access_token=') || window.location.search.includes('code=')) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        hideVerifyEmailPanel();
+        if (!state.userId) {
+          loadAppData().then(() => {
+            if (isVerificationReturn) {
+              showToast('Email verified! Welcome to ArcTime.', 'success');
+            }
+          });
+        }
+      }
+    });
+  }
+
   loadAppData();
 }
 

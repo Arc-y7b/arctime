@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
+import { validateSignupEmailFormat, isEmailNotConfirmedError } from '../email-validation.js';
 
 async function loadSupabaseAuthHelpers() {
   const calls = [];
@@ -14,6 +15,16 @@ async function loadSupabaseAuthHelpers() {
       },
       signInWithPassword(payload) {
         calls.push({ method: 'signInWithPassword', payload });
+        return Promise.resolve(responses.shift());
+      },
+      resend(payload) {
+        calls.push({ method: 'resend', payload });
+        return Promise.resolve(responses.shift());
+      }
+    },
+    functions: {
+      invoke(name, opts) {
+        calls.push({ method: 'functions.invoke', name, opts });
         return Promise.resolve(responses.shift());
       }
     },
@@ -83,4 +94,75 @@ test('arctimeGetProfile uses maybeSingle so missing profiles do not error', asyn
   assert.equal(calls[0].table, 'profiles');
   assert.deepEqual(calls[0].eq, ['id', 'user-123']);
   assert.equal(calls[0].terminal, 'maybeSingle');
+});
+
+test('validateSignupEmailFormat accepts real emails and rejects fake, disposable, malformed, and typo domains', () => {
+  // Real email addresses pass
+  const okGmail = validateSignupEmailFormat('  Aarav@Gmail.com  ');
+  assert.equal(okGmail.valid, true);
+  assert.equal(okGmail.email, 'aarav@gmail.com');
+  assert.equal(okGmail.domain, 'gmail.com');
+
+  const okSchool = validateSignupEmailFormat('student@school.ac.uk');
+  assert.equal(okSchool.valid, true);
+
+  // Placeholder / fake domains rejected
+  for (const fake of ['bob@example.com', 'someone@fake.com', 'a@test.com', 'x@abc.com', 'user@site.invalid']) {
+    const res = validateSignupEmailFormat(fake);
+    assert.equal(res.valid, false, `${fake} should be rejected`);
+  }
+
+  // Disposable / burner email domains rejected
+  for (const burner of ['anon@mailinator.com', 'tmp@10minutemail.com', 'sub@sub.yopmail.com']) {
+    const res = validateSignupEmailFormat(burner);
+    assert.equal(res.valid, false, `${burner} should be rejected`);
+    assert.match(res.reason, /disposable/i);
+  }
+
+  // Common provider typos suggest the correction
+  const typo = validateSignupEmailFormat('alex@gmial.com');
+  assert.equal(typo.valid, false);
+  assert.equal(typo.suggestion, 'alex@gmail.com');
+  assert.match(typo.reason, /alex@gmail\.com/);
+
+  // Malformed addresses rejected
+  for (const bad of ['', 'notanemail', 'a@b', 'a..b@gmail.com', '.a@gmail.com', 'a b@gmail.com']) {
+    assert.equal(validateSignupEmailFormat(bad).valid, false, `${bad} should be rejected`);
+  }
+
+  assert.equal(isEmailNotConfirmedError({ message: 'Email not confirmed' }), true);
+  assert.equal(isEmailNotConfirmedError({ message: 'Invalid login credentials' }), false);
+});
+
+test('arctimeVerifyEmailDomain and arctimeResendVerificationEmail call Supabase cleanly', async () => {
+  const { context, calls, responses } = await loadSupabaseAuthHelpers();
+  responses.push({ data: { valid: false, reason: 'Unrecognised domain' }, error: null });
+  responses.push({ data: { user: null }, error: null });
+
+  const domainRes = await context.arctimeVerifyEmailDomain('  fake@notarealdomain.xyz  ');
+  assert.equal(domainRes.error, null);
+  assert.equal(domainRes.data.valid, false);
+  assert.equal(calls[0].method, 'functions.invoke');
+  assert.equal(calls[0].name, 'verify-email-domain');
+  assert.equal(calls[0].opts.body.email, 'fake@notarealdomain.xyz');
+
+  const resendRes = await context.arctimeResendVerificationEmail('  real@gmail.com  ');
+  assert.equal(resendRes.error, undefined);
+  assert.equal(calls[1].method, 'resend');
+  assert.equal(calls[1].payload.type, 'signup');
+  assert.equal(calls[1].payload.email, 'real@gmail.com');
+  assert.equal(calls[1].payload.options.emailRedirectTo, 'https://arc-y7b.github.io/arctime/');
+});
+
+test('signup flow blocks unrecognised email domains and requires real email confirmation before entering app', async () => {
+  const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+  assert.match(app, /validateSignupEmailFormat\(rawEmail\)/);
+  assert.match(app, /await\s+arctimeVerifyEmailDomain\(email\)/);
+  assert.match(app, /showVerifyEmailPanel\(email,\s*\{\s*startCooldown:\s*true\s*\}\)/);
+  assert.match(app, /isEmailNotConfirmedError\(error\)/);
+  assert.match(app, /arctimeOnAuth\(/);
+  assert.match(html, /id="verifyEmailPanel"/);
+  assert.match(html, /id="resendVerificationBtn"/);
 });

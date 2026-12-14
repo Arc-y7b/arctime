@@ -24,6 +24,33 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 // AUTH
 // ============================================================
 
+async function arctimeVerifyEmailDomain(email) {
+  try {
+    const { data, error } = await sb.functions.invoke('verify-email-domain', {
+      body: { email: String(email || '').trim() }
+    });
+    if (error) {
+      return { data: null, error };
+    }
+    return { data, error: null };
+  } catch (err) {
+    return { data: null, error: err };
+  }
+}
+
+async function arctimeResendVerificationEmail(email) {
+  const redirectUrl = window.location.origin + window.location.pathname;
+  const { data, error } = await sb.auth.resend({
+    type: 'signup',
+    email: String(email || '').trim(),
+    options: {
+      emailRedirectTo: redirectUrl
+    }
+  });
+  if (error) return { error };
+  return { data };
+}
+
 async function arctimeSignUp(email, password, displayName, username) {
   const redirectUrl = window.location.origin + window.location.pathname;
   const { data, error } = await sb.auth.signUp({

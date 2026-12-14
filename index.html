@@ -25,7 +25,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Supabase JS SDK -->
   <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=3.19">
+  <link rel="stylesheet" href="style.css?v=3.20">
 </head>
 <body class="dark-mode">
   <div class="wallpaper-background-layer" id="wallpaperBgLayer"></div>
@@ -57,6 +57,7 @@
           <input type="password" id="loginPassword" placeholder="••••••••" required class="auth-input" minlength="6">
         </div>
         <div id="loginError" class="auth-error"></div>
+        <button type="button" class="auth-link-btn" id="loginResendVerifyBtn" style="display: none;">Resend verification email</button>
         <button type="submit" class="auth-btn" id="loginBtn">Sign In</button>
       </form>
 
@@ -84,6 +85,24 @@
         <div id="signupError" class="auth-error"></div>
         <button type="submit" class="auth-btn" id="signupBtn">Create Account</button>
       </form>
+
+      <!-- Email Verification Pending Panel -->
+      <div id="verifyEmailPanel" class="verify-email-panel" style="display: none;">
+        <div class="verify-email-icon">
+          <i data-lucide="mail-check"></i>
+        </div>
+        <h2 class="verify-email-title">Verify your email</h2>
+        <p class="verify-email-text">
+          We sent a verification link to <strong id="verifyEmailAddress"></strong>.
+        </p>
+        <p class="verify-email-hint">
+          Open your inbox and click the confirmation link to activate your ArcTime account. You won't be able to sign in until your email is verified. (Check Spam/Junk if you don't see it within a minute.)
+        </p>
+        <div id="verifyEmailError" class="auth-error"></div>
+        <div id="verifyEmailSuccess" class="auth-success"></div>
+        <button type="button" class="auth-btn" id="resendVerificationBtn">Resend Verification Email</button>
+        <button type="button" class="auth-secondary-btn" id="backToLoginFromVerifyBtn">Back to Sign In</button>
+      </div>
     </div>
   </div>
 
@@ -1140,7 +1159,7 @@
     </button>
   </div>
 
-  <script src="supabase.js?v=3.9"></script>
-  <script type="module" src="app.js?v=3.20"></script>
+  <script src="supabase.js?v=3.10"></script>
+  <script type="module" src="app.js?v=3.21"></script>
 </body>
 </html>
