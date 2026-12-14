@@ -9,8 +9,11 @@ import {
   resolveEventDateKey,
   gmtEventToDisplay,
   displayDateTimeToGmt,
-  isDateTimeInPast
-} from './event-dates.js?v=1.0';
+  isDateTimeInPast,
+  getNowInTimezone,
+  computeQuickBusyWindow,
+  isQuickBusyEventActiveNow
+} from './event-dates.js?v=1.1';
 import {
   formatGbpPrice,
   isSubscriptionActive,
@@ -1145,6 +1148,17 @@ function renderWeekView() {
       });
     }
 
+    // 3. Render Live Real-Time Current Time Line on Today's Column
+    const nowDisplay = getNowInTimezone(state.timezone);
+    if (columnDateKey === nowDisplay.dateKey) {
+      const nowLine = document.createElement('div');
+      nowLine.className = 'current-time-line';
+      nowLine.id = 'currentTimeLine';
+      nowLine.style.top = `${nowDisplay.minutes}px`;
+      nowLine.title = `Current time: ${minutesToTwelveHourStr(nowDisplay.minutes)} (${state.timezone})`;
+      dayColumn.appendChild(nowLine);
+    }
+
     daysColumnsWrapper.appendChild(dayColumn);
   }
   
@@ -2141,20 +2155,31 @@ function updateUserStatusDot(availability) {
 }
 
 function syncQuickBusyStatusUI() {
-  const todayKey = formatDateKey(new Date());
-  const hasTodayQuickBusy = state.events.some(event => {
-    if (!isQuickBusyEvent(event)) return false;
-    const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
-    return display.eventDate === todayKey;
-  });
-  state.userAvailability = hasTodayQuickBusy ? 'busy' : 'free';
+  const hasActiveQuickBusy = state.events.some(event =>
+    isQuickBusyEvent(event) && isQuickBusyEventActiveNow(event, state.timezone)
+  );
+  state.userAvailability = hasActiveQuickBusy ? 'busy' : 'free';
   document.querySelectorAll('.status-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.status === state.userAvailability);
   });
   updateUserStatusDot(state.userAvailability);
 }
 
-// User quick status button controls (persisted to Supabase so phone & PC stay in sync)
+let liveClockTimer = null;
+function startLiveClockSync() {
+  if (liveClockTimer) clearInterval(liveClockTimer);
+  liveClockTimer = setInterval(() => {
+    const nowDisplay = getNowInTimezone(state.timezone);
+    const nowLine = document.getElementById('currentTimeLine');
+    if (nowLine) {
+      nowLine.style.top = `${nowDisplay.minutes}px`;
+      nowLine.title = `Current time: ${minutesToTwelveHourStr(nowDisplay.minutes)} (${state.timezone})`;
+    }
+    syncQuickBusyStatusUI();
+  }, 30000);
+}
+
+// User quick status button controls (persisted to Supabase at your real current time)
 document.querySelectorAll('.status-btn').forEach(btn => {
   btn.addEventListener('click', async () => {
     if (!state.userId) {
@@ -2168,27 +2193,27 @@ document.querySelectorAll('.status-btn').forEach(btn => {
     state.userAvailability = statusVal;
     updateUserStatusDot(statusVal);
 
-    const todayKey = formatDateKey(new Date());
-
     if (statusVal === 'busy') {
-      const alreadyBlocked = state.events.some(event => {
-        if (!isQuickBusyEvent(event)) return false;
-        const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, state.timezone);
-        return display.eventDate === todayKey;
-      });
+      const hasActiveNow = state.events.some(event =>
+        isQuickBusyEvent(event) && isQuickBusyEventActiveNow(event, state.timezone)
+      );
 
-      if (!alreadyBlocked) {
-        const gmtStart = displayDateTimeToGmt(todayKey, '11:00', state.timezone);
-        const startMinGmt = timeToMinutes(gmtStart.timeStr);
-        const gmtEndTime = minutesToTimeStr(Math.min(1440, startMinGmt + 120));
+      if (!hasActiveNow) {
+        // Clear any expired past quick-busy blocks so we replace with a fresh live block
+        const oldQuickBusy = state.events.filter(ev => isQuickBusyEvent(ev) && ev.id !== 'u-busy-temp');
+        for (const oldEv of oldQuickBusy) {
+          await arctimeDeleteEvent(oldEv.id);
+        }
+
+        const liveWindow = computeQuickBusyWindow(state.timezone, new Date(), 120);
 
         const { error: createError } = await arctimeCreateEvent({
           user_id: state.userId,
           title: 'User Blocked Time',
-          event_date: gmtStart.eventDate,
-          day_index: gmtStart.dayIndex,
-          start_time: gmtStart.timeStr,
-          end_time: gmtEndTime,
+          event_date: liveWindow.eventDate,
+          day_index: liveWindow.dayIndex,
+          start_time: liveWindow.startTime,
+          end_time: liveWindow.endTime,
           event_type: 'personal',
           category: 'Busy',
           notes: QUICK_BUSY_NOTES
@@ -2199,10 +2224,14 @@ document.querySelectorAll('.status-btn').forEach(btn => {
           syncQuickBusyStatusUI();
           return;
         }
-      }
 
-      await saveEventsToStorage();
-      addNotification('My Status: Busy', 'Status set to BUSY. Saved blocked slot to your calendar.', 'warning');
+        const startLabel = minutesToTwelveHourStr(timeToMinutes(liveWindow.displayStartTime));
+        const endLabel = minutesToTwelveHourStr(timeToMinutes(liveWindow.displayEndTime));
+        await saveEventsToStorage();
+        addNotification('My Status: Busy', `Blocked ${startLabel} – ${endLabel} (${state.timezone}) on your calendar.`, 'warning');
+      } else {
+        await saveEventsToStorage();
+      }
     } else {
       const quickBusyEvents = state.events.filter(isQuickBusyEvent);
       for (const ev of quickBusyEvents) {
@@ -2672,6 +2701,7 @@ async function loadAppData() {
   renderFriendsSidebar();
   renderActiveAttendeeChips();
   syncQuickBusyStatusUI();
+  startLiveClockSync();
   renderCalendarHeader();
   renderTimeLabels();
   renderCalendar();

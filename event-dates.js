@@ -182,3 +182,59 @@ export function isDateTimeInPast(dateKey, startTimeStr, now = new Date()) {
   }
   return false;
 }
+
+/**
+ * Returns the real current dateKey, weekday index, minutes-since-midnight, and HH:MM
+ * in the active ArcTime timezone ('GMT' = UTC+0, 'BST' = UTC+1).
+ */
+export function getNowInTimezone(timezone = 'BST', now = new Date()) {
+  const offsetMinutes = timezone === 'GMT' ? 0 : 60;
+  const shifted = new Date(now.getTime() + offsetMinutes * 60000);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getUTCDate()).padStart(2, '0');
+  const dateKey = `${year}-${month}-${day}`;
+  const minutes = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+  return {
+    dateKey,
+    dayIndex: (shifted.getUTCDay() + 6) % 7,
+    minutes,
+    timeStr: formatMinutesToTime(minutes)
+  };
+}
+
+/**
+ * Computes a live Quick-Busy block starting at the exact current real time
+ * (default 2 hours, clamped cleanly before midnight in GMT).
+ */
+export function computeQuickBusyWindow(timezone = 'BST', now = new Date(), durationMinutes = 120) {
+  const gmtNow = getNowInTimezone('GMT', now);
+  const startMinGmt = Math.min(gmtNow.minutes, 1425); // ensure at least 15m before midnight
+  const endMinGmt = Math.min(1440, startMinGmt + Math.max(15, durationMinutes));
+  const startTime = formatMinutesToTime(startMinGmt);
+  const endTime = formatMinutesToTime(endMinGmt);
+  const display = gmtEventToDisplay(gmtNow.dateKey, gmtNow.dayIndex, startTime, endTime, timezone);
+
+  return {
+    eventDate: gmtNow.dateKey,
+    dayIndex: gmtNow.dayIndex,
+    startTime,
+    endTime,
+    displayDateKey: display.eventDate,
+    displayStartTime: display.startTime,
+    displayEndTime: display.endTime
+  };
+}
+
+/**
+ * Returns true if a stored GMT quick-busy event covers the real current time right now.
+ */
+export function isQuickBusyEventActiveNow(event, timezone = 'BST', now = new Date()) {
+  if (!event) return false;
+  const nowDisplay = getNowInTimezone(timezone, now);
+  const display = gmtEventToDisplay(event.eventDate, event.dayIndex, event.startTime, event.endTime, timezone);
+  if (display.eventDate !== nowDisplay.dateKey) return false;
+  const startMin = parseTimeToMinutes(display.startTime);
+  const endMin = parseTimeToMinutes(display.endTime);
+  return nowDisplay.minutes >= startMin && nowDisplay.minutes < endMin;
+}

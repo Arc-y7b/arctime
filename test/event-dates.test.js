@@ -10,7 +10,10 @@ import {
   resolveEventDateKey,
   gmtEventToDisplay,
   displayDateTimeToGmt,
-  isDateTimeInPast
+  isDateTimeInPast,
+  getNowInTimezone,
+  computeQuickBusyWindow,
+  isQuickBusyEventActiveNow
 } from '../event-dates.js';
 
 test('date keys format, parse, and compute Monday-based weekday indices', () => {
@@ -97,4 +100,53 @@ test('migration.sql adds and backfills event_date column on public.events', asyn
   assert.match(sql, /ALTER TABLE public\.events[\s\S]*ADD COLUMN IF NOT EXISTS event_date DATE;/);
   assert.match(sql, /UPDATE public\.events[\s\S]*SET event_date =[\s\S]*WHERE event_date IS NULL;/);
   assert.match(sql, /CREATE INDEX IF NOT EXISTS events_event_date_idx/);
+});
+
+test('computeQuickBusyWindow blocks real current time (not hardcoded 11:00) and clamps before midnight', () => {
+  // 2026-12-14 20:47 UTC -> 20:47-22:47 GMT (21:47-23:47 BST)
+  const evening = new Date('2026-12-14T20:47:00Z');
+  const bstWindow = computeQuickBusyWindow('BST', evening, 120);
+  assert.equal(bstWindow.eventDate, '2026-12-14');
+  assert.equal(bstWindow.dayIndex, 0); // Monday
+  assert.equal(bstWindow.startTime, '20:47');
+  assert.equal(bstWindow.endTime, '22:47');
+  assert.equal(bstWindow.displayStartTime, '21:47');
+  assert.equal(bstWindow.displayEndTime, '23:47');
+
+  const gmtWindow = computeQuickBusyWindow('GMT', evening, 120);
+  assert.equal(gmtWindow.displayStartTime, '20:47');
+  assert.equal(gmtWindow.displayEndTime, '22:47');
+
+  // Near midnight (23:52 UTC) -> clamped cleanly inside the day (23:45-24:00 GMT)
+  const late = new Date('2026-12-14T23:52:00Z');
+  const lateWindow = computeQuickBusyWindow('GMT', late, 120);
+  assert.equal(lateWindow.startTime, '23:45');
+  assert.equal(lateWindow.endTime, '24:00');
+});
+
+test('isQuickBusyEventActiveNow distinguishes live busy blocks from expired past blocks', () => {
+  const now = new Date('2026-12-14T20:47:00Z'); // 21:47 BST
+  const nowBst = getNowInTimezone('BST', now);
+  assert.equal(nowBst.dateKey, '2026-12-14');
+  assert.equal(nowBst.timeStr, '21:47');
+
+  // Old 11:00-13:00 BST (10:00-12:00 GMT) is in the past -> NOT active now
+  assert.equal(
+    isQuickBusyEventActiveNow(
+      { eventDate: '2026-12-14', dayIndex: 0, startTime: '10:00', endTime: '12:00' },
+      'BST',
+      now
+    ),
+    false
+  );
+
+  // Current live block 20:47-22:47 GMT (21:47-23:47 BST) -> ACTIVE now
+  assert.equal(
+    isQuickBusyEventActiveNow(
+      { eventDate: '2026-12-14', dayIndex: 0, startTime: '20:47', endTime: '22:47' },
+      'BST',
+      now
+    ),
+    true
+  );
 });

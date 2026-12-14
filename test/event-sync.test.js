@@ -11,6 +11,8 @@ test('quick Busy status button persists blocked slots via Supabase instead of lo
   const section = source.slice(statusSectionStart, statusSectionEnd);
   assert.match(section, /await\s+arctimeCreateEvent\(/, 'Busy status should persist via arctimeCreateEvent');
   assert.match(section, /await\s+arctimeDeleteEvent\(/, 'Free status should delete persisted busy block via arctimeDeleteEvent');
+  assert.match(section, /computeQuickBusyWindow\(/, 'Busy status should block from real current time');
+  assert.doesNotMatch(section, /'11:00'/, 'Busy status must not hardcode 11:00');
   assert.doesNotMatch(section, /state\.events\.push\(\{[\s\S]*u-busy-temp/, 'Busy status must not push local-only u-busy-temp events');
 });
 
@@ -51,9 +53,9 @@ test('app refreshes events from Supabase when mobile tabs return to foreground o
 
 test('index.html bumps app.js and style.css cache-busting query strings for mobile clients', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.18">/);
+  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.19">/);
   assert.match(html, /<script src="supabase\.js\?v=3\.9"><\/script>/);
-  assert.match(html, /<script type="module" src="app\.js\?v=3\.18"><\/script>/);
+  assert.match(html, /<script type="module" src="app\.js\?v=3\.19"><\/script>/);
 });
 
 test('user avatar status dot updates color between online (Free) and busy (Busy)', async () => {
