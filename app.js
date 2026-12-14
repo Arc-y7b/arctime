@@ -2777,7 +2777,21 @@ function setupRealtime() {
       }
     });
     state._messagesChannel = arctimeSubscribeMessages(handleRealtimeChatMessage);
-    state._groupMessagesChannel = arctimeSubscribeGroupMessages(handleRealtimeGroupMessage);
+    state._groupMessagesChannel = arctimeSubscribeGroupMessages(handleRealtimeGroupMessage, (payload) => {
+      if (payload?.eventType === 'DELETE' && payload.old?.id) {
+        const deletedId = payload.old.id;
+        state.groupChats = (state.groupChats || []).filter(g => g.id !== deletedId);
+        delete state.groupChatPreviews[deletedId];
+        if (state.activeChatType === 'group' && state.activeChatGroupId === deletedId) {
+          closeChatConversation();
+          showToast('This group chat was deleted.', 'info');
+        } else {
+          renderChatGroups();
+        }
+      } else {
+        loadChatPreviews();
+      }
+    });
     state._subscriptionChannel = arctimeSubscribeSubscription(state.userId, () => {
       refreshSubscriptionAndPremiumData();
     });
@@ -3658,6 +3672,11 @@ async function selectGroupChat(groupId) {
 
   if (chatPremiumLockBanner) chatPremiumLockBanner.style.display = 'none';
   if (chatGroupActions) chatGroupActions.style.display = 'flex';
+  const isGroupOwner = group.created_by === state.userId;
+  const deleteGroupBtn = document.getElementById('deleteGroupBtn');
+  const leaveGroupBtn = document.getElementById('leaveGroupBtn');
+  if (deleteGroupBtn) deleteGroupBtn.style.display = isGroupOwner ? 'inline-flex' : 'none';
+  if (leaveGroupBtn) leaveGroupBtn.style.display = isGroupOwner ? 'none' : 'inline-flex';
   chatMessagesList.style.display = 'flex';
   chatMessageForm.style.display = 'flex';
   chatMessagesList.textContent = 'Loading group messages...';
@@ -4323,6 +4342,34 @@ document.getElementById('closeAddGroupMemberBtn')?.addEventListener('click', () 
 });
 document.getElementById('cancelAddGroupMemberBtn')?.addEventListener('click', () => {
   document.getElementById('addGroupMemberModal')?.classList.remove('open');
+});
+
+document.getElementById('deleteGroupBtn')?.addEventListener('click', async () => {
+  const groupId = state.activeChatGroupId;
+  const group = (state.groupChats || []).find(g => g.id === groupId);
+  if (!groupId || !group || !state.userId) return;
+
+  const confirmed = window.confirm(
+    `Delete group chat "${group.name}" for all members? All messages in this group will be permanently removed.`
+  );
+  if (!confirmed) return;
+
+  const deleteBtn = document.getElementById('deleteGroupBtn');
+  if (deleteBtn) deleteBtn.disabled = true;
+  try {
+    const { error } = await arctimeDeleteGroupChat(groupId);
+    if (error) {
+      showToast('Failed to delete group: ' + error.message, 'info');
+      return;
+    }
+    state.groupChats = (state.groupChats || []).filter(g => g.id !== groupId);
+    delete state.groupChatPreviews[groupId];
+    showToast(`Deleted group chat "${group.name}".`, 'info');
+    closeChatConversation();
+    await loadChatPreviews();
+  } finally {
+    if (deleteBtn) deleteBtn.disabled = false;
+  }
 });
 
 document.getElementById('leaveGroupBtn')?.addEventListener('click', async () => {

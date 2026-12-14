@@ -271,3 +271,30 @@ test('arctimeAdminSetComplimentaryPremium normalizes handle and calls admin RPC'
   assert.equal(rpcCalls[0].params.target_username, 'archub');
   assert.equal(rpcCalls[0].params.enable_premium, true);
 });
+
+test('arctimeDeleteGroupChat deletes owned group chats and returns a clear error if blocked by RLS', async () => {
+  const responses = [
+    { data: [{ id: 'grp-1' }], error: null },
+    { data: [], error: null }
+  ];
+  const client = {
+    from(table) {
+      assert.equal(table, 'group_chats');
+      return {
+        delete() { return this; },
+        eq() { return this; },
+        select() { return Promise.resolve(responses.shift()); }
+      };
+    }
+  };
+  const window = { supabase: { createClient: () => client } };
+  const source = await readFile(new URL('../supabase.js', import.meta.url), 'utf8');
+  const context = { window };
+  runInNewContext(source, context);
+
+  const ok = await context.arctimeDeleteGroupChat('grp-1');
+  assert.equal(ok.error, null);
+
+  const blocked = await context.arctimeDeleteGroupChat('grp-2');
+  assert.match(blocked.error.message, /Only the group creator with active ArcTime Premium/);
+});

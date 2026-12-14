@@ -623,6 +623,23 @@ async function arctimeLeaveGroupChat(groupId, userId) {
   return { error };
 }
 
+async function arctimeDeleteGroupChat(groupId) {
+  const { data, error } = await sb
+    .from('group_chats')
+    .delete()
+    .eq('id', groupId)
+    .select('id');
+  if (error) return { error };
+  if (!data || data.length === 0) {
+    return {
+      error: new Error(
+        'Group chat could not be deleted. Only the group creator with active ArcTime Premium can delete a group chat.'
+      )
+    };
+  }
+  return { error: null };
+}
+
 async function arctimeGetGroupMessages(groupId, offset = 0, limit = 50) {
   const { data, error } = await sb
     .from('group_messages')
@@ -698,14 +715,20 @@ function arctimeSubscribeMessages(callback) {
     .subscribe();
 }
 
-function arctimeSubscribeGroupMessages(callback) {
-  return sb
+function arctimeSubscribeGroupMessages(callback, onGroupChange) {
+  const channel = sb
     .channel('group-messages')
     .on('postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'group_messages' },
       (payload) => callback(payload)
-    )
-    .subscribe();
+    );
+  if (typeof onGroupChange === 'function') {
+    channel.on('postgres_changes',
+      { event: '*', schema: 'public', table: 'group_chats' },
+      (payload) => onGroupChange(payload)
+    );
+  }
+  return channel.subscribe();
 }
 
 function arctimeSubscribeSubscription(userId, callback) {
