@@ -25,7 +25,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Supabase JS SDK -->
   <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=3.21">
+  <link rel="stylesheet" href="style.css?v=3.22">
 </head>
 <body class="dark-mode">
   <div class="wallpaper-background-layer" id="wallpaperBgLayer"></div>
@@ -949,7 +949,21 @@
       <h3 style="font-family: var(--font-title); font-size: 18px; font-weight: 700; color: var(--text-primary); margin: 0;">App Settings</h3>
       <button class="close-drawer-btn" id="closeSettingsBtn" style="background: none; border: none; color: var(--text-secondary); font-size: 24px; cursor: pointer; transition: color 0.2s;">&times;</button>
     </div>
-    <div class="drawer-content" style="padding: 24px; display: flex; flex-direction: column; gap: 20px;">
+
+    <!-- Admin-only Settings Sub-Navigation -->
+    <div class="settings-subtabs" id="settingsAdminTabs" style="display: none;">
+      <button type="button" class="settings-subtab-btn active" id="settingsTabGeneralBtn" data-settings-tab="general">
+        <i data-lucide="sliders-horizontal"></i>
+        <span>Profile &amp; App</span>
+      </button>
+      <button type="button" class="settings-subtab-btn is-admin-tab" id="settingsTabAdminBtn" data-settings-tab="admin">
+        <i data-lucide="shield-check"></i>
+        <span>Admin Panel</span>
+        <span class="settings-admin-pill">ADMIN</span>
+      </button>
+    </div>
+
+    <div class="drawer-content" id="settingsGeneralSection" style="padding: 24px; display: flex; flex-direction: column; gap: 20px;">
       <!-- Profile Picture -->
       <div class="settings-group" style="display: flex; flex-direction: column; gap: 8px;">
         <label style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted);">Profile Picture</label>
@@ -1030,6 +1044,56 @@
         <button type="button" class="user-menu-btn" id="drawerSignOutBtn" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.15); color: #ef4444; border-radius: 10px; cursor: pointer; font-size: 13px; font-weight: 600; transition: all 0.2s;">
           <i data-lucide="log-out" style="width: 16px; height: 16px;"></i> Sign Out
         </button>
+      </div>
+    </div>
+
+    <!-- Dedicated Admin Accounts Panel (visible only to Admins) -->
+    <div class="drawer-content settings-admin-section" id="settingsAdminSection" style="display: none;">
+      <div class="admin-panel-banner">
+        <div>
+          <div class="admin-panel-banner-title">
+            <i data-lucide="shield"></i> Account Management
+          </div>
+          <p class="admin-panel-banner-sub">View, verify, grant Premium, or delete ArcTime user accounts.</p>
+        </div>
+        <button type="button" class="admin-refresh-btn" id="adminRefreshUsersBtn" title="Refresh accounts">
+          <i data-lucide="refresh-cw"></i>
+        </button>
+      </div>
+
+      <div class="admin-stats-grid" id="adminStatsGrid">
+        <div class="admin-stat-box">
+          <span class="admin-stat-value" id="adminStatTotal">–</span>
+          <span class="admin-stat-label">Total</span>
+        </div>
+        <div class="admin-stat-box">
+          <span class="admin-stat-value is-green" id="adminStatVerified">–</span>
+          <span class="admin-stat-label">Verified</span>
+        </div>
+        <div class="admin-stat-box">
+          <span class="admin-stat-value is-amber" id="adminStatUnverified">–</span>
+          <span class="admin-stat-label">Unverified</span>
+        </div>
+        <div class="admin-stat-box">
+          <span class="admin-stat-value is-gold" id="adminStatPremium">–</span>
+          <span class="admin-stat-label">Premium</span>
+        </div>
+      </div>
+
+      <div class="admin-search-row">
+        <i data-lucide="search" class="admin-search-icon"></i>
+        <input type="text" id="adminUserSearchInput" class="form-input admin-search-input" placeholder="Search by @username, name, or email...">
+      </div>
+
+      <div class="admin-filter-pills" id="adminFilterPills">
+        <button type="button" class="admin-filter-pill active" data-admin-filter="all">All</button>
+        <button type="button" class="admin-filter-pill" data-admin-filter="unverified">Unverified</button>
+        <button type="button" class="admin-filter-pill" data-admin-filter="premium">Premium</button>
+      </div>
+
+      <div id="adminUsersError" class="auth-error"></div>
+      <div class="admin-users-list" id="adminUsersList">
+        <div class="admin-users-empty">Loading accounts...</div>
       </div>
     </div>
     </div>
@@ -1178,7 +1242,7 @@
     </button>
   </div>
 
-  <script src="supabase.js?v=3.10"></script>
-  <script type="module" src="app.js?v=3.23"></script>
+  <script src="supabase.js?v=3.11"></script>
+  <script type="module" src="app.js?v=3.24"></script>
 </body>
 </html>

@@ -771,3 +771,43 @@ function arctimeSubscribeSubscription(userId, callback) {
 function arctimeUnsubscribe(channel) {
   if (channel) sb.removeChannel(channel);
 }
+
+// ============================================================
+// ADMIN ACCOUNT MANAGEMENT (Edge Function: admin-manage-users)
+// ============================================================
+
+async function arctimeAdminManageUsersCall(body) {
+  try {
+    const { data, error } = await sb.functions.invoke('admin-manage-users', { body });
+    if (error) {
+      let msg = error.message || 'Admin request failed.';
+      if (error.context && typeof error.context.json === 'function') {
+        const errBody = await error.context.json().catch(() => null);
+        if (errBody?.error) msg = errBody.error;
+      }
+      return { data: null, error: { message: msg } };
+    }
+    if (data?.error) {
+      return { data: null, error: { message: data.error } };
+    }
+    return { data, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || 'Admin request failed.' } };
+  }
+}
+
+async function arctimeAdminListUsers() {
+  return arctimeAdminManageUsersCall({ action: 'list' });
+}
+
+async function arctimeAdminDeleteUser(targetUserId) {
+  return arctimeAdminManageUsersCall({ action: 'delete', targetUserId });
+}
+
+async function arctimeAdminConfirmUserEmail(targetUserId) {
+  return arctimeAdminManageUsersCall({ action: 'confirm_email', targetUserId });
+}
+
+async function arctimeAdminToggleUserPremium(targetUserId, enable) {
+  return arctimeAdminManageUsersCall({ action: 'set_premium', targetUserId, enable: Boolean(enable) });
+}

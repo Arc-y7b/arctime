@@ -2917,6 +2917,7 @@ async function loadAppData() {
   state.premiumSchemaMissing = Boolean(subResult.schemaMissing);
   state.isAdmin = Boolean(profile?.is_admin);
   state.isPremium = state.isAdmin || isSubscriptionActive(state.subscription) || isProfilePremium(profile);
+  syncSettingsAdminVisibility();
 
   // Load events (RLS returns own + friends' events) + Premium periods
   const eventsResult = await arctimeGetEvents(0, 6);
@@ -3067,6 +3068,7 @@ async function refreshSubscriptionAndPremiumData() {
     state.isAdmin = Boolean(profileResult.data.is_admin);
   }
   state.isPremium = state.isAdmin || isSubscriptionActive(state.subscription) || isProfilePremium(profileResult?.data);
+  syncSettingsAdminVisibility();
 
   const friendsResult = await arctimeGetFriends(state.userId);
   if (!friendsResult.error && friendsResult.data) {
@@ -3359,6 +3361,287 @@ resetWallpaperBtn.addEventListener('click', () => {
 // User Settings Drawer Mechanics
 // -------------------------------------------------------------
 
+// -------------------------------------------------------------
+// ADMIN ACCOUNTS MANAGEMENT (DEDICATED SETTINGS AREA)
+// -------------------------------------------------------------
+let activeSettingsTab = 'general';
+let adminManagedUsers = [];
+let adminUsersFilter = 'all';
+
+function syncSettingsAdminVisibility() {
+  const adminTabs = document.getElementById('settingsAdminTabs');
+  if (adminTabs) {
+    adminTabs.style.display = state.isAdmin ? 'flex' : 'none';
+  }
+  if (!state.isAdmin && activeSettingsTab === 'admin') {
+    switchSettingsTab('general');
+  }
+}
+
+function switchSettingsTab(tab) {
+  if (tab === 'admin' && !state.isAdmin) {
+    tab = 'general';
+  }
+  activeSettingsTab = tab;
+
+  const generalBtn = document.getElementById('settingsTabGeneralBtn');
+  const adminBtn = document.getElementById('settingsTabAdminBtn');
+  const generalSection = document.getElementById('settingsGeneralSection');
+  const adminSection = document.getElementById('settingsAdminSection');
+
+  if (generalBtn) generalBtn.classList.toggle('active', tab === 'general');
+  if (adminBtn) adminBtn.classList.toggle('active', tab === 'admin');
+  if (generalSection) generalSection.style.display = tab === 'general' ? 'flex' : 'none';
+  if (adminSection) adminSection.style.display = tab === 'admin' ? 'flex' : 'none';
+  if (settingsDrawer) settingsDrawer.classList.toggle('admin-mode', tab === 'admin');
+
+  reloadIcons();
+
+  if (tab === 'admin') {
+    loadAdminUsers();
+  }
+}
+
+function updateAdminStatsUI(accounts) {
+  const totalEl = document.getElementById('adminStatTotal');
+  const verifiedEl = document.getElementById('adminStatVerified');
+  const unverifiedEl = document.getElementById('adminStatUnverified');
+  const premiumEl = document.getElementById('adminStatPremium');
+
+  const total = accounts.length;
+  const verified = accounts.filter(a => a.email_confirmed).length;
+  const unverified = total - verified;
+  const premium = accounts.filter(a => a.is_premium).length;
+
+  if (totalEl) totalEl.textContent = String(total);
+  if (verifiedEl) verifiedEl.textContent = String(verified);
+  if (unverifiedEl) unverifiedEl.textContent = String(unverified);
+  if (premiumEl) premiumEl.textContent = String(premium);
+}
+
+function renderAdminUsers() {
+  const listEl = document.getElementById('adminUsersList');
+  if (!listEl) return;
+
+  const query = String(document.getElementById('adminUserSearchInput')?.value || '').trim().toLowerCase().replace(/^@+/, '');
+
+  const filtered = adminManagedUsers.filter(acc => {
+    if (adminUsersFilter === 'unverified' && acc.email_confirmed) return false;
+    if (adminUsersFilter === 'premium' && !acc.is_premium) return false;
+    if (!query) return true;
+    return (
+      String(acc.username || '').toLowerCase().includes(query) ||
+      String(acc.display_name || '').toLowerCase().includes(query) ||
+      String(acc.email || '').toLowerCase().includes(query)
+    );
+  });
+
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'admin-users-empty';
+    empty.textContent = query ? `No accounts matching "${query}".` : 'No accounts in this filter.';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  filtered.forEach(acc => {
+    const card = document.createElement('div');
+    card.className = 'admin-user-card';
+
+    const top = document.createElement('div');
+    top.className = 'admin-user-card-top';
+
+    const identity = document.createElement('div');
+    identity.className = 'admin-user-identity';
+
+    const nameRow = document.createElement('div');
+    nameRow.className = 'admin-user-name-row';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'admin-user-name';
+    nameSpan.textContent = acc.display_name || 'Unnamed User';
+    nameRow.appendChild(nameSpan);
+
+    if (acc.username) {
+      const handleSpan = document.createElement('span');
+      handleSpan.className = 'admin-user-handle';
+      handleSpan.textContent = `@${acc.username}`;
+      nameRow.appendChild(handleSpan);
+    }
+
+    const emailDiv = document.createElement('div');
+    emailDiv.className = 'admin-user-email';
+    emailDiv.textContent = acc.email || 'No email';
+
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'admin-user-meta';
+    const joinedStr = acc.created_at
+      ? new Date(acc.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+      : 'Unknown date';
+    metaDiv.textContent = `Joined ${joinedStr}`;
+
+    identity.append(nameRow, emailDiv, metaDiv);
+
+    const badges = document.createElement('div');
+    badges.className = 'admin-user-badges';
+
+    if (acc.is_admin) {
+      const b = document.createElement('span');
+      b.className = 'admin-mini-badge is-admin';
+      b.textContent = 'ADMIN';
+      badges.appendChild(b);
+    }
+    if (acc.is_premium) {
+      const b = document.createElement('span');
+      b.className = 'admin-mini-badge is-premium';
+      b.textContent = acc.subscription_provider === 'stripe' ? 'PAID PREMIUM' : 'PREMIUM';
+      badges.appendChild(b);
+    }
+    const verBadge = document.createElement('span');
+    verBadge.className = `admin-mini-badge ${acc.email_confirmed ? 'is-verified' : 'is-unverified'}`;
+    verBadge.textContent = acc.email_confirmed ? 'Verified' : 'Unverified';
+    badges.appendChild(verBadge);
+
+    top.append(identity, badges);
+    card.appendChild(top);
+
+    const actions = document.createElement('div');
+    actions.className = 'admin-user-actions';
+
+    if (acc.is_admin || acc.id === state.userId) {
+      const note = document.createElement('span');
+      note.className = 'admin-protected-note';
+      note.innerHTML = '<i data-lucide="shield-check"></i> Protected Admin Account';
+      actions.appendChild(note);
+    } else {
+      if (!acc.email_confirmed) {
+        const verifyBtn = document.createElement('button');
+        verifyBtn.type = 'button';
+        verifyBtn.className = 'admin-action-btn is-verify';
+        verifyBtn.innerHTML = '<i data-lucide="check-circle-2"></i> Verify Email';
+        verifyBtn.addEventListener('click', async () => {
+          verifyBtn.disabled = true;
+          verifyBtn.textContent = 'Verifying...';
+          const { error } = await arctimeAdminConfirmUserEmail(acc.id);
+          if (error) {
+            showToast(error.message, 'info');
+            verifyBtn.disabled = false;
+            verifyBtn.innerHTML = '<i data-lucide="check-circle-2"></i> Verify Email';
+            reloadIcons();
+            return;
+          }
+          showToast(`Verified email for @${acc.username || acc.email}`, 'success');
+          await loadAdminUsers();
+        });
+        actions.appendChild(verifyBtn);
+      }
+
+      if (acc.subscription_provider !== 'stripe') {
+        const premBtn = document.createElement('button');
+        premBtn.type = 'button';
+        premBtn.className = 'admin-action-btn is-premium';
+        const willEnable = !acc.is_premium;
+        premBtn.innerHTML = willEnable
+          ? '<i data-lucide="crown"></i> Grant Premium'
+          : '<i data-lucide="crown"></i> Revoke Premium';
+        premBtn.addEventListener('click', async () => {
+          premBtn.disabled = true;
+          premBtn.textContent = willEnable ? 'Granting...' : 'Revoking...';
+          const { error } = await arctimeAdminToggleUserPremium(acc.id, willEnable);
+          if (error) {
+            showToast(error.message, 'info');
+            premBtn.disabled = false;
+            await loadAdminUsers();
+            return;
+          }
+          showToast(
+            willEnable
+              ? `Granted complimentary Premium to @${acc.username || acc.email}`
+              : `Revoked complimentary Premium from @${acc.username || acc.email}`,
+            'success'
+          );
+          await loadAdminUsers();
+          if (typeof renderPremiumView === 'function') renderPremiumView();
+        });
+        actions.appendChild(premBtn);
+      }
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'admin-action-btn is-delete';
+      deleteBtn.innerHTML = '<i data-lucide="trash-2"></i> Delete';
+      deleteBtn.addEventListener('click', async () => {
+        const label = acc.username ? `@${acc.username} (${acc.email})` : acc.email;
+        const ok = window.confirm(
+          `Permanently delete ${acc.display_name} — ${label}?\n\nThis removes their account, events, messages, and friendships and cannot be undone.`
+        );
+        if (!ok) return;
+
+        deleteBtn.disabled = true;
+        deleteBtn.textContent = 'Deleting...';
+        const { error } = await arctimeAdminDeleteUser(acc.id);
+        if (error) {
+          showToast(error.message, 'info');
+          deleteBtn.disabled = false;
+          deleteBtn.innerHTML = '<i data-lucide="trash-2"></i> Delete';
+          reloadIcons();
+          return;
+        }
+        showToast(`Deleted account ${label}`, 'success');
+        await loadAdminUsers();
+        if (typeof renderPremiumView === 'function') renderPremiumView();
+      });
+      actions.appendChild(deleteBtn);
+    }
+
+    card.appendChild(actions);
+    listEl.appendChild(card);
+  });
+
+  reloadIcons();
+}
+
+async function loadAdminUsers() {
+  if (!state.isAdmin) return;
+  const listEl = document.getElementById('adminUsersList');
+  const errEl = document.getElementById('adminUsersError');
+  if (errEl) errEl.style.display = 'none';
+  if (listEl && adminManagedUsers.length === 0) {
+    listEl.innerHTML = '<div class="admin-users-empty">Loading accounts...</div>';
+  }
+
+  const { data, error } = await arctimeAdminListUsers();
+  if (error) {
+    if (errEl) {
+      errEl.textContent = error.message || 'Could not load accounts.';
+      errEl.style.display = 'block';
+    }
+    if (listEl) {
+      listEl.innerHTML = '<div class="admin-users-empty">Failed to load accounts. Click Refresh to try again.</div>';
+    }
+    return;
+  }
+
+  adminManagedUsers = Array.isArray(data?.accounts) ? data.accounts : [];
+  updateAdminStatsUI(adminManagedUsers);
+  renderAdminUsers();
+}
+
+document.getElementById('settingsTabGeneralBtn')?.addEventListener('click', () => switchSettingsTab('general'));
+document.getElementById('settingsTabAdminBtn')?.addEventListener('click', () => switchSettingsTab('admin'));
+document.getElementById('adminRefreshUsersBtn')?.addEventListener('click', () => loadAdminUsers());
+document.getElementById('adminUserSearchInput')?.addEventListener('input', () => renderAdminUsers());
+document.querySelectorAll('#adminFilterPills .admin-filter-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('#adminFilterPills .admin-filter-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    adminUsersFilter = pill.dataset.adminFilter || 'all';
+    renderAdminUsers();
+  });
+});
+
 // Open Settings Drawer
 function openSettings() {
   settingsUsername.value = state.username;
@@ -3372,6 +3655,11 @@ function openSettings() {
   }
   
   settingsUsernameWarning.style.display = 'none';
+  syncSettingsAdminVisibility();
+  if (state.isAdmin && activeSettingsTab === 'admin') {
+    loadAdminUsers();
+  }
+  reloadIcons();
   
   if (!document.body.classList.contains('is-mobile')) {
     settingsDrawer.classList.add('open');
