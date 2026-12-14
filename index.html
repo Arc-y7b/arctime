@@ -25,7 +25,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Supabase JS SDK -->
   <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=3.20">
+  <link rel="stylesheet" href="style.css?v=3.21">
 </head>
 <body class="dark-mode">
   <div class="wallpaper-background-layer" id="wallpaperBgLayer"></div>
@@ -91,17 +91,36 @@
         <div class="verify-email-icon">
           <i data-lucide="mail-check"></i>
         </div>
-        <h2 class="verify-email-title">Verify your email</h2>
+        <h2 class="verify-email-title">Go check your email!</h2>
         <p class="verify-email-text">
           We sent a verification link to <strong id="verifyEmailAddress"></strong>.
         </p>
-        <p class="verify-email-hint">
-          Open your inbox and click the confirmation link to activate your ArcTime account. You won't be able to sign in until your email is verified. (Check Spam/Junk if you don't see it within a minute.)
-        </p>
+        <ol class="verify-email-steps">
+          <li>Open your email app (Gmail, Outlook, Apple Mail, etc.).</li>
+          <li>Look for the <strong>Confirm your email address</strong> message (check <strong>Spam / Junk</strong> too).</li>
+          <li>Click the link inside to activate your account and sign straight into ArcTime.</li>
+        </ol>
         <div id="verifyEmailError" class="auth-error"></div>
         <div id="verifyEmailSuccess" class="auth-success"></div>
         <button type="button" class="auth-btn" id="resendVerificationBtn">Resend Verification Email</button>
         <button type="button" class="auth-secondary-btn" id="backToLoginFromVerifyBtn">Back to Sign In</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth Pop-up Modal (Email Not Real / Go Check Your Email) -->
+  <div class="auth-notice-backdrop" id="authNoticeModal" style="display: none;">
+    <div class="auth-notice-card" role="dialog" aria-modal="true" aria-labelledby="authNoticeTitle">
+      <div class="auth-notice-icon" id="authNoticeIconWrap">
+        <i data-lucide="mail-warning" id="authNoticeIcon"></i>
+      </div>
+      <h3 class="auth-notice-title" id="authNoticeTitle">Email Not Real</h3>
+      <p class="auth-notice-message" id="authNoticeMessage"></p>
+      <ol class="verify-email-steps" id="authNoticeSteps" style="display: none;"></ol>
+      <div class="auth-notice-actions">
+        <button type="button" class="auth-btn" id="authNoticeSuggestionBtn" style="display: none;"></button>
+        <button type="button" class="auth-btn" id="authNoticePrimaryBtn">Got It</button>
+        <button type="button" class="auth-secondary-btn" id="authNoticeSecondaryBtn" style="display: none;"></button>
       </div>
     </div>
   </div>
@@ -1160,6 +1179,6 @@
   </div>
 
   <script src="supabase.js?v=3.10"></script>
-  <script type="module" src="app.js?v=3.21"></script>
+  <script type="module" src="app.js?v=3.22"></script>
 </body>
 </html>

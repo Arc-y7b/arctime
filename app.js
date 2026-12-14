@@ -2357,6 +2357,168 @@ const authOverlay = document.getElementById('authOverlay');
 const authCard = document.getElementById('authCard');
 let pendingVerificationEmail = '';
 let resendCooldownTimer = null;
+let authNoticePrimaryHandler = null;
+let authNoticeSecondaryHandler = null;
+let authNoticeSuggestionHandler = null;
+
+function closeAuthNoticeModal() {
+  const modal = document.getElementById('authNoticeModal');
+  if (modal) modal.style.display = 'none';
+  authNoticePrimaryHandler = null;
+  authNoticeSecondaryHandler = null;
+  authNoticeSuggestionHandler = null;
+}
+
+function showAuthNoticeModal({
+  variant = 'error',
+  title = 'Notice',
+  message = '',
+  steps = [],
+  primaryLabel = 'Got It',
+  onPrimary = null,
+  secondaryLabel = '',
+  onSecondary = null,
+  suggestionLabel = '',
+  onSuggestion = null
+} = {}) {
+  const modal = document.getElementById('authNoticeModal');
+  if (!modal) return;
+
+  const iconWrap = document.getElementById('authNoticeIconWrap');
+  const titleEl = document.getElementById('authNoticeTitle');
+  const msgEl = document.getElementById('authNoticeMessage');
+  const stepsEl = document.getElementById('authNoticeSteps');
+  const suggestionBtn = document.getElementById('authNoticeSuggestionBtn');
+  const primaryBtn = document.getElementById('authNoticePrimaryBtn');
+  const secondaryBtn = document.getElementById('authNoticeSecondaryBtn');
+
+  if (iconWrap) {
+    iconWrap.className = `auth-notice-icon ${variant === 'info' ? 'is-info' : 'is-error'}`;
+    iconWrap.innerHTML = `<i data-lucide="${variant === 'info' ? 'mail-check' : 'mail-warning'}"></i>`;
+  }
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = message;
+
+  if (stepsEl) {
+    stepsEl.innerHTML = '';
+    if (Array.isArray(steps) && steps.length > 0) {
+      steps.forEach((stepText) => {
+        const li = document.createElement('li');
+        li.textContent = stepText;
+        stepsEl.appendChild(li);
+      });
+      stepsEl.style.display = 'flex';
+    } else {
+      stepsEl.style.display = 'none';
+    }
+  }
+
+  authNoticeSuggestionHandler = onSuggestion;
+  if (suggestionBtn) {
+    if (suggestionLabel) {
+      suggestionBtn.textContent = suggestionLabel;
+      suggestionBtn.style.display = 'block';
+    } else {
+      suggestionBtn.style.display = 'none';
+    }
+  }
+
+  authNoticePrimaryHandler = onPrimary;
+  if (primaryBtn) {
+    primaryBtn.textContent = primaryLabel || 'Got It';
+  }
+
+  authNoticeSecondaryHandler = onSecondary;
+  if (secondaryBtn) {
+    if (secondaryLabel) {
+      secondaryBtn.textContent = secondaryLabel;
+      secondaryBtn.style.display = 'block';
+    } else {
+      secondaryBtn.style.display = 'none';
+    }
+  }
+
+  modal.style.display = 'flex';
+  reloadIcons();
+}
+
+function showInvalidEmailPopup(reason, suggestion = '') {
+  const signupEmailInput = document.getElementById('signupEmail');
+  const focusEmailInput = () => {
+    if (signupEmailInput) {
+      signupEmailInput.focus();
+      signupEmailInput.select();
+    }
+  };
+
+  showAuthNoticeModal({
+    variant: 'error',
+    title: 'Email Not Real',
+    message: reason || 'That email does not look real. Please type a real email address (like Gmail, Outlook, or iCloud).',
+    suggestionLabel: suggestion ? `Use ${suggestion}` : '',
+    onSuggestion: suggestion ? () => {
+      if (signupEmailInput) {
+        signupEmailInput.value = suggestion;
+        signupEmailInput.focus();
+      }
+      const signupErr = document.getElementById('signupError');
+      if (signupErr) signupErr.style.display = 'none';
+    } : null,
+    primaryLabel: 'Type a Real Email',
+    onPrimary: focusEmailInput
+  });
+}
+
+function showCheckEmailPopup(email, { isLoginAttempt = false } = {}) {
+  showAuthNoticeModal({
+    variant: 'info',
+    title: isLoginAttempt ? 'Verify Your Email First' : 'Go Check Your Email!',
+    message: isLoginAttempt
+      ? `Your account (${email}) isn't verified yet. You need to confirm it in your email before you can sign in.`
+      : `We sent a confirmation link to ${email}. Go into your email now to finish creating your account:`,
+    steps: [
+      'Open your email app (Gmail, Outlook, Apple Mail, etc.).',
+      'Find the "Confirm your email address" email (check Spam / Junk if you don\'t see it).',
+      'Click the confirmation link inside — it will activate your account and sign you straight into ArcTime.'
+    ],
+    primaryLabel: "Got It — I'll Check My Email",
+    secondaryLabel: isLoginAttempt ? 'Resend Verification Email' : '',
+    onSecondary: isLoginAttempt ? () => {
+      showVerifyEmailPanel(email);
+    } : null
+  });
+}
+
+const authNoticeModalEl = document.getElementById('authNoticeModal');
+if (authNoticeModalEl) {
+  authNoticeModalEl.addEventListener('click', (e) => {
+    if (e.target === authNoticeModalEl) closeAuthNoticeModal();
+  });
+}
+const authNoticePrimaryBtn = document.getElementById('authNoticePrimaryBtn');
+if (authNoticePrimaryBtn) {
+  authNoticePrimaryBtn.addEventListener('click', () => {
+    const fn = authNoticePrimaryHandler;
+    closeAuthNoticeModal();
+    if (typeof fn === 'function') fn();
+  });
+}
+const authNoticeSecondaryBtn = document.getElementById('authNoticeSecondaryBtn');
+if (authNoticeSecondaryBtn) {
+  authNoticeSecondaryBtn.addEventListener('click', () => {
+    const fn = authNoticeSecondaryHandler;
+    closeAuthNoticeModal();
+    if (typeof fn === 'function') fn();
+  });
+}
+const authNoticeSuggestionBtn = document.getElementById('authNoticeSuggestionBtn');
+if (authNoticeSuggestionBtn) {
+  authNoticeSuggestionBtn.addEventListener('click', () => {
+    const fn = authNoticeSuggestionHandler;
+    closeAuthNoticeModal();
+    if (typeof fn === 'function') fn();
+  });
+}
 
 function startResendCooldown(seconds = 60) {
   const resendBtn = document.getElementById('resendVerificationBtn');
@@ -2503,6 +2665,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
         errorEl.textContent = 'Please verify your email address before signing in. Check your inbox for the confirmation link.';
         errorEl.style.display = 'block';
         if (resendLinkBtn) resendLinkBtn.style.display = 'inline-block';
+        showCheckEmailPopup(pendingVerificationEmail, { isLoginAttempt: true });
         return;
       }
       errorEl.textContent = error.message;
@@ -2534,6 +2697,7 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
   if (!emailCheck.valid) {
     errorEl.textContent = emailCheck.reason;
     errorEl.style.display = 'block';
+    showInvalidEmailPopup(emailCheck.reason, emailCheck.suggestion || '');
     return;
   }
   const email = emailCheck.email;
@@ -2557,8 +2721,10 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
     // Layer 2: live DNS MX check to verify the email domain actually exists & receives mail
     const { data: domainCheck } = await arctimeVerifyEmailDomain(email);
     if (domainCheck && domainCheck.valid === false) {
-      errorEl.textContent = domainCheck.reason || 'We could not recognise this email domain. Please enter a real email address.';
+      const reason = domainCheck.reason || 'That email does not look real. Please type a real email address.';
+      errorEl.textContent = reason;
       errorEl.style.display = 'block';
+      showInvalidEmailPopup(reason, domainCheck.suggestion || '');
       return;
     }
 
@@ -2595,9 +2761,9 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
       return;
     }
 
-    // Account created pending email verification — user MUST confirm their real inbox first
+    // Account created pending email verification — show clear pop-up + instructions so user knows to open their email
     showVerifyEmailPanel(email, { startCooldown: true });
-    showToast('Verification email sent! Please check your inbox.', 'info');
+    showCheckEmailPopup(email, { isLoginAttempt: false });
   } finally {
     signupBtn.disabled = false;
     signupBtn.textContent = 'Create Account';

@@ -2381,6 +2381,121 @@ body {
   text-align: left;
 }
 
+.verify-email-steps {
+  width: 100%;
+  margin: 2px 0 4px 0;
+  padding: 12px 14px 12px 28px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.verify-email-steps strong {
+  color: var(--text-primary);
+}
+
+/* Auth Notice Pop-up Modal */
+.auth-notice-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  background: rgba(5, 7, 14, 0.78);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.auth-notice-card {
+  width: 100%;
+  max-width: 390px;
+  background: #121521;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 18px;
+  padding: 26px 24px 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  animation: authNoticePop 0.18s ease-out;
+}
+
+@keyframes authNoticePop {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.auth-notice-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-notice-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.auth-notice-icon.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+.auth-notice-icon.is-info {
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #60a5fa;
+}
+
+.auth-notice-title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.auth-notice-message {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.auth-notice-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.auth-notice-actions .auth-btn {
+  width: 100%;
+  margin-top: 0;
+}
+
 /* Loading Screen */
 .loading-screen {
   position: fixed;

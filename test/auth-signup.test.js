@@ -154,15 +154,20 @@ test('arctimeVerifyEmailDomain and arctimeResendVerificationEmail call Supabase 
   assert.equal(calls[1].payload.options.emailRedirectTo, 'https://arc-y7b.github.io/arctime/');
 });
 
-test('signup flow blocks unrecognised email domains and requires real email confirmation before entering app', async () => {
+test('signup flow shows Email Not Real pop-up for fake emails and Check Your Email pop-up after real signup', async () => {
   const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
   assert.match(app, /validateSignupEmailFormat\(rawEmail\)/);
   assert.match(app, /await\s+arctimeVerifyEmailDomain\(email\)/);
+  assert.match(app, /showInvalidEmailPopup\(/);
+  assert.match(app, /title:\s*'Email Not Real'/);
+  assert.match(app, /showCheckEmailPopup\(email,\s*\{\s*isLoginAttempt:\s*false\s*\}\)/);
+  assert.match(app, /showCheckEmailPopup\(pendingVerificationEmail,\s*\{\s*isLoginAttempt:\s*true\s*\}\)/);
   assert.match(app, /showVerifyEmailPanel\(email,\s*\{\s*startCooldown:\s*true\s*\}\)/);
   assert.match(app, /isEmailNotConfirmedError\(error\)/);
   assert.match(app, /arctimeOnAuth\(/);
+  assert.match(html, /id="authNoticeModal"/);
   assert.match(html, /id="verifyEmailPanel"/);
   assert.match(html, /id="resendVerificationBtn"/);
 });

@@ -53,9 +53,9 @@ test('app refreshes events from Supabase when mobile tabs return to foreground o
 
 test('index.html bumps app.js and style.css cache-busting query strings for mobile clients', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.20">/);
+  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.21">/);
   assert.match(html, /<script src="supabase\.js\?v=3\.10"><\/script>/);
-  assert.match(html, /<script type="module" src="app\.js\?v=3\.21"><\/script>/);
+  assert.match(html, /<script type="module" src="app\.js\?v=3\.22"><\/script>/);
 });
 
 test('app defaults to GMT timezone and evaluates past-time checks and quick-busy scroll in active timezone', async () => {
