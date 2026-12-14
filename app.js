@@ -2702,6 +2702,12 @@ document.getElementById('signupForm').addEventListener('submit', async (e) => {
   }
   const email = emailCheck.email;
 
+  if (!password || password.length < 6) {
+    errorEl.textContent = 'Password must be at least 6 characters long.';
+    errorEl.style.display = 'block';
+    return;
+  }
+
   if (!displayName) {
     errorEl.textContent = 'Display name is required';
     errorEl.style.display = 'block';

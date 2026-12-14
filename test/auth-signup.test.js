@@ -167,6 +167,7 @@ test('signup flow shows Email Not Real pop-up for fake emails and Check Your Ema
   assert.match(app, /showVerifyEmailPanel\(email,\s*\{\s*startCooldown:\s*true\s*\}\)/);
   assert.match(app, /isEmailNotConfirmedError\(error\)/);
   assert.match(app, /arctimeOnAuth\(/);
+  assert.match(html, /<form id="signupForm"[^>]*novalidate/);
   assert.match(html, /id="authNoticeModal"/);
   assert.match(html, /id="verifyEmailPanel"/);
   assert.match(html, /id="resendVerificationBtn"/);
