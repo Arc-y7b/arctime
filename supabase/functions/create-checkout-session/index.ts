@@ -3,7 +3,7 @@
 // Pre-saves stripe_customer_id to avoid duplicate Stripe Customers on repeated checkout starts.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import Stripe from 'https://esm.sh/stripe@14?target=deno';
+import Stripe from 'https://esm.sh/stripe@18?target=deno';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -46,7 +46,7 @@ Deno.serve(async (req) => {
       ? body.returnUrl
       : 'https://arc-y7b.github.io/arctime/';
 
-    const stripe = new Stripe(stripeKey, { apiVersion: '2024-06-20' });
+    const stripe = new Stripe(stripeKey, { apiVersion: '2025-03-31.basil' });
 
     const { data: existingSub } = await adminClient
       .from('subscriptions')

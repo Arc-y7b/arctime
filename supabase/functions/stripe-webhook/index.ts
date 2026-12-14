@@ -1,9 +1,10 @@
 // Supabase Edge Function: stripe-webhook
 // Verifies Stripe webhook signatures, enforces event ID idempotency,
+// supports Stripe API 2025-03-31.basil (including Managed Payments & item-level period dates),
 // and syncs £5/mo Premium subscription & invoice lifecycle into public.subscriptions.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import Stripe from 'https://esm.sh/stripe@14?target=deno';
+import Stripe from 'https://esm.sh/stripe@18?target=deno';
 
 function mapStripeStatus(stripeStatus: string): 'active' | 'canceled' | 'expired' | 'past_due' {
   switch (stripeStatus) {
@@ -18,6 +19,32 @@ function mapStripeStatus(stripeStatus: string): 'active' | 'canceled' | 'expired
     default:
       return 'expired';
   }
+}
+
+function getSubscriptionPeriodSeconds(sub: Stripe.Subscription): { startSec: number; endSec: number } {
+  const firstItem = sub.items?.data?.[0] as unknown as {
+    current_period_start?: number;
+    current_period_end?: number;
+  } | undefined;
+  const legacySub = sub as unknown as {
+    current_period_start?: number;
+    current_period_end?: number;
+  };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const startSec = firstItem?.current_period_start ?? legacySub.current_period_start ?? sub.start_date ?? nowSec;
+  const endSec = firstItem?.current_period_end ?? legacySub.current_period_end ?? (startSec + 30 * 86400);
+  return { startSec, endSec };
+}
+
+function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const legacy = (invoice as unknown as { subscription?: string | { id: string } | null }).subscription;
+  if (typeof legacy === 'string' && legacy) return legacy;
+  if (legacy && typeof legacy === 'object' && legacy.id) return legacy.id;
+
+  const parentSub = invoice.parent?.subscription_details?.subscription;
+  if (typeof parentSub === 'string' && parentSub) return parentSub;
+  if (parentSub && typeof parentSub === 'object' && parentSub.id) return parentSub.id;
+  return null;
 }
 
 Deno.serve(async (req) => {
@@ -36,7 +63,7 @@ Deno.serve(async (req) => {
   }
 
   const rawBody = await req.text();
-  const stripe = new Stripe(stripeKey, { apiVersion: '2024-06-20' });
+  const stripe = new Stripe(stripeKey, { apiVersion: '2025-03-31.basil' });
 
   let event: Stripe.Event;
   try {
@@ -80,6 +107,7 @@ Deno.serve(async (req) => {
 
     const unitAmount = sub.items?.data?.[0]?.price?.unit_amount ?? 500;
     const currency = sub.items?.data?.[0]?.price?.currency ?? 'gbp';
+    const { startSec, endSec } = getSubscriptionPeriodSeconds(sub);
 
     await adminClient.from('subscriptions').upsert({
       user_id: userId,
@@ -90,8 +118,8 @@ Deno.serve(async (req) => {
       provider: 'stripe',
       stripe_customer_id: typeof sub.customer === 'string' ? sub.customer : sub.customer.id,
       stripe_subscription_id: sub.id,
-      current_period_start: new Date(sub.current_period_start * 1000).toISOString(),
-      current_period_end: new Date(sub.current_period_end * 1000).toISOString(),
+      current_period_start: new Date(startSec * 1000).toISOString(),
+      current_period_end: new Date(endSec * 1000).toISOString(),
       cancel_at_period_end: Boolean(sub.cancel_at_period_end),
       updated_at: new Date().toISOString()
     });
@@ -119,10 +147,8 @@ Deno.serve(async (req) => {
       event.type === 'invoice.payment_failed'
     ) {
       const invoice = event.data.object as Stripe.Invoice;
-      if (invoice.subscription) {
-        const subId = typeof invoice.subscription === 'string'
-          ? invoice.subscription
-          : invoice.subscription.id;
+      const subId = getInvoiceSubscriptionId(invoice);
+      if (subId) {
         const sub = await stripe.subscriptions.retrieve(subId);
         await upsertSubscription(sub);
       }
