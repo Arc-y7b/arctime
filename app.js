@@ -2131,6 +2131,15 @@ function isQuickBusyEvent(event) {
   );
 }
 
+function updateUserStatusDot(availability) {
+  const statusDot = document.getElementById('userStatusDot');
+  if (!statusDot) return;
+  const isBusy = availability === 'busy';
+  statusDot.classList.toggle('busy', isBusy);
+  statusDot.classList.toggle('online', !isBusy);
+  statusDot.title = isBusy ? 'Busy' : 'Available';
+}
+
 function syncQuickBusyStatusUI() {
   const todayKey = formatDateKey(new Date());
   const hasTodayQuickBusy = state.events.some(event => {
@@ -2142,6 +2151,7 @@ function syncQuickBusyStatusUI() {
   document.querySelectorAll('.status-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.status === state.userAvailability);
   });
+  updateUserStatusDot(state.userAvailability);
 }
 
 // User quick status button controls (persisted to Supabase so phone & PC stay in sync)
@@ -2156,6 +2166,7 @@ document.querySelectorAll('.status-btn').forEach(btn => {
     document.querySelectorAll('.status-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     state.userAvailability = statusVal;
+    updateUserStatusDot(statusVal);
 
     const todayKey = formatDateKey(new Date());
 

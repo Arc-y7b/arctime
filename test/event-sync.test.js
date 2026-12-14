@@ -51,9 +51,21 @@ test('app refreshes events from Supabase when mobile tabs return to foreground o
 
 test('index.html bumps app.js and style.css cache-busting query strings for mobile clients', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.17">/);
+  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.18">/);
   assert.match(html, /<script src="supabase\.js\?v=3\.9"><\/script>/);
-  assert.match(html, /<script type="module" src="app\.js\?v=3\.17"><\/script>/);
+  assert.match(html, /<script type="module" src="app\.js\?v=3\.18"><\/script>/);
+});
+
+test('user avatar status dot updates color between online (Free) and busy (Busy)', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+
+  assert.match(html, /id="userStatusDot"/);
+  assert.match(css, /\.status-dot\.busy\s*\{[\s\S]*background-color:\s*var\(--color-busy\);/);
+  assert.match(app, /function updateUserStatusDot\(availability\)/);
+  assert.match(app, /statusDot\.classList\.toggle\('busy', isBusy\)/);
+  assert.match(app, /statusDot\.classList\.toggle\('online', !isBusy\)/);
 });
 
 test('friend sidebar cards enforce symmetrical height, ellipsis truncation, and valid fallback avatar', async () => {

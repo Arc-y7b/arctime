@@ -171,10 +171,17 @@ body {
   height: 12px;
   border-radius: 50%;
   border: 2px solid var(--bg-app);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .status-dot.online {
   background-color: var(--color-free);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.45);
+}
+
+.status-dot.busy {
+  background-color: var(--color-busy);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.55);
 }
 
 .profile-info {
@@ -248,6 +255,13 @@ body {
   border-color: var(--accent-primary);
   color: var(--text-primary);
   box-shadow: var(--shadow-glow);
+}
+
+.status-btn[data-status="busy"].active {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: var(--color-busy);
+  color: var(--text-primary);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.28);
 }
 
 .dot {
