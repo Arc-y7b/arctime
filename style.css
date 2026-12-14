@@ -294,7 +294,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px;
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: 58px;
+  box-sizing: border-box;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.02);
   border: 1px solid var(--border-light);
@@ -316,17 +319,36 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .friend-avatar-wrapper {
   position: relative;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
 }
 
 .friend-avatar {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+  background: rgba(59, 130, 246, 0.14);
+}
+
+.friend-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .friend-color-indicator {
@@ -340,19 +362,36 @@ body {
 }
 
 .friend-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
+  line-height: 1.25;
   color: var(--text-primary);
+}
+
+.friend-name-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .friend-status {
   font-size: 11px;
+  line-height: 1.2;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .friend-checkbox-custom {
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
   border-radius: 6px;
   border: 2px solid var(--text-muted);
   display: flex;
@@ -2927,8 +2966,9 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   color: #fbbf24;
-  margin-left: 4px;
+  margin-left: 2px;
   vertical-align: middle;
 }
 
@@ -3441,6 +3481,15 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.group-member-option-left span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-width: 0;
 }
 
@@ -3449,6 +3498,7 @@ body {
   height: 28px;
   border-radius: 50%;
   object-fit: cover;
+  flex-shrink: 0;
 }
 
 /* Blocked-Time Sub-Periods Editor & Display */

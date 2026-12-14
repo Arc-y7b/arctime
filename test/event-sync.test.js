@@ -51,7 +51,19 @@ test('app refreshes events from Supabase when mobile tabs return to foreground o
 
 test('index.html bumps app.js and style.css cache-busting query strings for mobile clients', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.16">/);
+  assert.match(html, /<link rel="stylesheet" href="style\.css\?v=3\.17">/);
   assert.match(html, /<script src="supabase\.js\?v=3\.9"><\/script>/);
-  assert.match(html, /<script type="module" src="app\.js\?v=3\.16"><\/script>/);
+  assert.match(html, /<script type="module" src="app\.js\?v=3\.17"><\/script>/);
+});
+
+test('friend sidebar cards enforce symmetrical height, ellipsis truncation, and valid fallback avatar', async () => {
+  const css = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+
+  assert.match(css, /\.friend-item\s*\{[\s\S]*min-height:\s*58px;/);
+  assert.match(css, /\.friend-left\s*\{[\s\S]*flex:\s*1;[\s\S]*min-width:\s*0;/);
+  assert.match(css, /\.friend-name-text\s*\{[\s\S]*text-overflow:\s*ellipsis;/);
+  assert.match(css, /\.friend-checkbox-custom\s*\{[\s\S]*flex-shrink:\s*0;/);
+  assert.match(app, /const DEFAULT_AVATAR_URL\s*=\s*'data:image\/svg\+xml;utf8,'/);
+  assert.match(app, /corruptDefaultPrefix/);
 });
